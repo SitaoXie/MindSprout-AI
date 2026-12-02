@@ -1,0 +1,676 @@
+import React, { useMemo, useState } from 'react';
+import { RotateCcw } from 'lucide-react';
+import type { WidgetId } from '../types/learning';
+
+function hb(p: number): number {
+  if (p <= 1e-6 || p >= 1 - 1e-6) return 0;
+  return -(p * Math.log2(p) + (1 - p) * Math.log2(1 - p));
+}
+
+/**
+ * 1. Binary Entropy h_b(p) + BSC vs BEC Channel Capacity Explorer
+ */
+const EntropyBscWidget: React.FC = () => {
+  const [eps, setEps] = useState(0.15);
+
+  const hVal = hb(eps);
+  const cBsc = 1 - hVal;
+  const cBec = 1 - eps;
+
+  const width = 420;
+  const height = 210;
+  const padL = 44;
+  const padR = 16;
+  const padT = 16;
+  const padB = 34;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const toX = (p: number) => padL + p * plotW;
+  const toY = (v: number) => padT + (1 - v) * plotH;
+
+  const { entropyPath, bscPath, becPath } = useMemo(() => {
+    const ptsE: string[] = [];
+    const ptsBsc: string[] = [];
+    const ptsBec: string[] = [];
+    for (let i = 0; i <= 100; i++) {
+      const p = i / 100;
+      const x = toX(p).toFixed(1);
+      ptsE.push(`${i === 0 ? 'M' : 'L'}${x},${toY(hb(p)).toFixed(1)}`);
+      ptsBsc.push(`${i === 0 ? 'M' : 'L'}${x},${toY(1 - hb(p)).toFixed(1)}`);
+      ptsBec.push(`${i === 0 ? 'M' : 'L'}${x},${toY(1 - p).toFixed(1)}`);
+    }
+    return {
+      entropyPath: ptsE.join(' '),
+      bscPath: ptsBsc.join(' '),
+      becPath: ptsBec.join(' '),
+    };
+  }, []);
+
+  const insight =
+    eps > 0.45 && eps < 0.55
+      ? '临界盲区：ε ≈ 0.5 时 BSC 输出与输入完全独立，容量归零；但 BEC 仍能可靠传输 0.5 bit/use！'
+      : eps > 0.75
+        ? '对称性奇观：BSC 翻转率极高时只需接收端逐位取反，容量反而回升至 ' + cBsc.toFixed(3) + ' bit/use！'
+        : '同等受损比例下，BEC 因告知了擦除位置，容量始终严格高于 BSC（差值 ' + (cBec - cBsc).toFixed(3) + ' bit）。';
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+      <div className="lg:col-span-7">
+        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto bg-white rounded border border-slate-200">
+          {[0, 0.25, 0.5, 0.75, 1].map((v) => (
+            <g key={v}>
+              <line x1={padL} y1={toY(v)} x2={width - padR} y2={toY(v)} stroke="#E2E8F0" strokeDasharray="3 3" />
+              <text x={padL - 8} y={toY(v) + 3.5} textAnchor="end" fontSize="10" fill="#64748B" className="font-mono">
+                {v.toFixed(2)}
+              </text>
+            </g>
+          ))}
+          {[0, 0.25, 0.5, 0.75, 1].map((p) => (
+            <text key={p} x={toX(p)} y={height - 10} textAnchor="middle" fontSize="10" fill="#64748B" className="font-mono">
+              {p.toFixed(2)}
+            </text>
+          ))}
+          <text x={padL + plotW / 2} y={height - 1} textAnchor="middle" fontSize="9.5" fill="#475569">
+            翻转/删除概率 p (ε 或 γ)
+          </text>
+
+          <path d={entropyPath} fill="none" stroke="#94A3B8" strokeWidth="1.75" strokeDasharray="4 3" />
+          <path d={becPath} fill="none" stroke="#059669" strokeWidth="2.2" />
+          <path d={bscPath} fill="none" stroke="#0284C7" strokeWidth="2.4" />
+
+          <line x1={toX(eps)} y1={padT} x2={toX(eps)} y2={padT + plotH} stroke="#CBD5E1" strokeWidth="1.2" />
+          <circle cx={toX(eps)} cy={toY(hVal)} r="4" fill="#64748B" />
+          <circle cx={toX(eps)} cy={toY(cBec)} r="4.5" fill="#059669" />
+          <circle cx={toX(eps)} cy={toY(cBsc)} r="4.5" fill="#0284C7" />
+        </svg>
+        <div className="mt-2 flex flex-wrap gap-4 text-xs text-slate-600">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-4 bg-sky-600 inline-block" /> BSC 容量 1 − h_b(ε)
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-4 bg-emerald-600 inline-block" /> BEC 容量 1 − γ
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-4 border-t-2 border-dashed border-slate-400 inline-block" /> 二元熵 h_b(p)
+          </span>
+        </div>
+      </div>
+
+      <div className="lg:col-span-5 space-y-3">
+        <div>
+          <div className="flex items-center justify-between text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="slider-eps">噪声/擦除概率 ε = γ</label>
+            <span className="font-mono tabular-nums text-sky-700 font-semibold">{eps.toFixed(2)}</span>
+          </div>
+          <input
+            id="slider-eps"
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={eps}
+            onChange={(e) => setEps(Number(e.target.value))}
+            className="w-full accent-sky-600 cursor-pointer"
+          />
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="rounded border border-slate-200 bg-white p-2">
+            <div className="text-[11px] text-slate-500">二元熵 h_b</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-slate-800">{hVal.toFixed(3)} bit</div>
+          </div>
+          <div className="rounded border border-sky-200 bg-sky-50/50 p-2">
+            <div className="text-[11px] text-sky-700">BSC 容量</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-sky-900">{cBsc.toFixed(3)} bit</div>
+          </div>
+          <div className="rounded border border-emerald-200 bg-emerald-50/50 p-2">
+            <div className="text-[11px] text-emerald-700">BEC 容量</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-emerald-900">{cBec.toFixed(3)} bit</div>
+          </div>
+        </div>
+
+        <p className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-700">
+          {insight}
+        </p>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * 2. Kraft Inequality Budget & KL Penalty Sandbox
+ */
+const KraftHuffmanWidget: React.FC = () => {
+  const [p1, setP1] = useState(0.5);
+  const [p2, setP2] = useState(0.3);
+  const p3 = Math.max(0.02, Number((1 - p1 - p2).toFixed(2)));
+  const normSum = p1 + p2 + p3;
+  const probs = [p1 / normSum, p2 / normSum, p3 / normSum];
+
+  const [lengths, setLengths] = useState<[number, number, number]>([1, 2, 2]);
+
+  const kraftSum = lengths.reduce((acc, l) => acc + Math.pow(2, -l), 0);
+  const isValidKraft = kraftSum <= 1.0001;
+  const entropy = probs.reduce((acc, p) => acc - p * Math.log2(p), 0);
+  const avgLen = probs.reduce((acc, p, i) => acc + p * lengths[i], 0);
+  const impliedQ = lengths.map((l) => Math.pow(2, -l) / kraftSum);
+  const klPenalty = probs.reduce((acc, p, i) => acc + p * Math.log2(p / impliedQ[i]), 0);
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div className="lg:col-span-6 space-y-3">
+        <div className="text-xs font-semibold text-slate-700">调节 3 符号信源概率分布与分配码长（二元码 D=2）</div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <div className="flex justify-between text-xs text-slate-600 mb-1">
+              <label htmlFor="kraft-p1">符号 A 概率 p₁</label>
+              <span className="font-mono tabular-nums">{probs[0].toFixed(2)}</span>
+            </div>
+            <input
+              id="kraft-p1"
+              type="range"
+              min={0.1}
+              max={0.8}
+              step={0.05}
+              value={p1}
+              onChange={(e) => {
+                const next1 = Number(e.target.value);
+                setP1(next1);
+                if (next1 + p2 > 0.95) setP2(Number((0.95 - next1).toFixed(2)));
+              }}
+              className="w-full accent-sky-600 cursor-pointer"
+            />
+          </div>
+          <div>
+            <div className="flex justify-between text-xs text-slate-600 mb-1">
+              <label htmlFor="kraft-p2">符号 B 概率 p₂</label>
+              <span className="font-mono tabular-nums">{probs[1].toFixed(2)}</span>
+            </div>
+            <input
+              id="kraft-p2"
+              type="range"
+              min={0.05}
+              max={Math.max(0.1, Number((0.95 - p1).toFixed(2)))}
+              step={0.05}
+              value={p2}
+              onChange={(e) => setP2(Number(e.target.value))}
+              className="w-full accent-sky-600 cursor-pointer"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 pt-1">
+          {(['A', 'B', 'C'] as const).map((sym, idx) => (
+            <div key={sym} className="rounded border border-slate-200 bg-white p-2.5">
+              <div className="flex items-center justify-between text-xs text-slate-500 mb-1.5">
+                <span>符号 {sym}</span>
+                <span className="font-mono tabular-nums">p={probs[idx].toFixed(2)}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLengths((prev) => {
+                      const next = [...prev] as [number, number, number];
+                      next[idx] = Math.max(1, next[idx] - 1);
+                      return next;
+                    })
+                  }
+                  className="h-6 w-6 rounded border border-slate-200 text-xs font-mono hover:bg-slate-100 cursor-pointer"
+                >
+                  -
+                </button>
+                <span className="font-mono text-sm font-semibold tabular-nums">l={lengths[idx]}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLengths((prev) => {
+                      const next = [...prev] as [number, number, number];
+                      next[idx] = Math.min(5, next[idx] + 1);
+                      return next;
+                    })
+                  }
+                  className="h-6 w-6 rounded border border-slate-200 text-xs font-mono hover:bg-slate-100 cursor-pointer"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="lg:col-span-6 space-y-3">
+        <div className="rounded border border-slate-200 bg-white p-3">
+          <div className="flex items-center justify-between text-xs mb-1.5">
+            <span className="font-medium text-slate-700">Kraft 预算占用 ∑ 2^(-lᵢ)</span>
+            <span
+              className={`font-mono font-semibold tabular-nums ${
+                isValidKraft ? 'text-emerald-700' : 'text-rose-700'
+              }`}
+            >
+              {kraftSum.toFixed(3)} {isValidKraft ? '≤ 1 · 可构造前缀码' : '> 1 · 违背 Kraft 不等式'}
+            </span>
+          </div>
+          <div className="h-2.5 w-full rounded-sm bg-slate-100 overflow-hidden">
+            <div
+              className={`h-full transition-all ${isValidKraft ? 'bg-emerald-600' : 'bg-rose-600'}`}
+              style={{ width: `${Math.min(100, kraftSum * 100)}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="rounded border border-slate-200 bg-white p-2">
+            <div className="text-[11px] text-slate-500">信源熵 H(p)</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-slate-900">{entropy.toFixed(3)} bit</div>
+          </div>
+          <div className="rounded border border-sky-200 bg-sky-50/50 p-2">
+            <div className="text-[11px] text-sky-700">当前平均码长 L</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-sky-900">{avgLen.toFixed(3)} bit</div>
+          </div>
+          <div className="rounded border border-amber-200 bg-amber-50/50 p-2">
+            <div className="text-[11px] text-amber-800">失配惩罚 D(p‖r)</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-amber-900">{klPenalty.toFixed(3)} bit</div>
+          </div>
+        </div>
+
+        <p className="text-xs text-slate-600 leading-relaxed">
+          {isValidKraft
+            ? `恒等式验证：L - H(p) = ${(avgLen - entropy).toFixed(3)} bit = D(p‖r) (${klPenalty.toFixed(3)}) + log₂(1/c) (${Math.log2(1 / kraftSum).toFixed(3)})。`
+            : '当前码长总和超出了 1，不存在任何唯一可译码（包括前缀码）能实现这组码长，请调长至少一个码字。'}
+        </p>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * 3. Rate-Distortion Curve R(D) Sandbox (Gaussian vs Binary Hamming)
+ */
+const RateDistortionWidget: React.FC = () => {
+  const [mode, setMode] = useState<'gaussian' | 'binary'>('gaussian');
+  const [distortion, setDistortion] = useState(0.25);
+
+  const maxD = mode === 'gaussian' ? 1.2 : 0.6;
+  const clampedD = Math.min(maxD, distortion);
+
+  const calcR = (d: number) => {
+    if (mode === 'gaussian') {
+      if (d <= 0.02) return 2.82;
+      if (d >= 1) return 0;
+      return 0.5 * Math.log2(1 / d);
+    }
+    const p = 0.4;
+    if (d >= p) return 0;
+    return Math.max(0, hb(p) - hb(d));
+  };
+
+  const curR = calcR(clampedD);
+  const width = 420;
+  const height = 200;
+  const padL = 44;
+  const padR = 16;
+  const padT = 16;
+  const padB = 32;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+  const maxR = mode === 'gaussian' ? 3 : 1.1;
+
+  const toX = (d: number) => padL + (d / maxD) * plotW;
+  const toY = (r: number) => padT + (1 - Math.min(maxR, r) / maxR) * plotH;
+
+  const curvePath = useMemo(() => {
+    const pts: string[] = [];
+    for (let i = 1; i <= 80; i++) {
+      const d = (maxD * i) / 80;
+      pts.push(`${i === 1 ? 'M' : 'L'}${toX(d).toFixed(1)},${toY(calcR(d)).toFixed(1)}`);
+    }
+    return pts.join(' ');
+  }, [mode]);
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+      <div className="lg:col-span-7">
+        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto bg-white rounded border border-slate-200">
+          {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
+            const val = frac * maxR;
+            return (
+              <g key={frac}>
+                <line x1={padL} y1={toY(val)} x2={width - padR} y2={toY(val)} stroke="#E2E8F0" strokeDasharray="3 3" />
+                <text x={padL - 8} y={toY(val) + 3.5} textAnchor="end" fontSize="10" fill="#64748B" className="font-mono">
+                  {val.toFixed(1)}
+                </text>
+              </g>
+            );
+          })}
+          <path d={curvePath} fill="none" stroke="#0284C7" strokeWidth="2.4" />
+          <line x1={toX(clampedD)} y1={padT} x2={toX(clampedD)} y2={padT + plotH} stroke="#94A3B8" strokeDasharray="3 3" />
+          <circle cx={toX(clampedD)} cy={toY(curR)} r="5" fill="#0284C7" />
+          <text x={padL + plotW / 2} y={height - 6} textAnchor="middle" fontSize="9.5" fill="#475569">
+            允许平均失真 D（{mode === 'gaussian' ? 'σ² = 1.0 平方误差' : 'p = 0.4 汉明失真'}）
+          </text>
+        </svg>
+      </div>
+
+      <div className="lg:col-span-5 space-y-3">
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setMode('gaussian');
+              setDistortion(0.25);
+            }}
+            className={`flex-1 rounded border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+              mode === 'gaussian'
+                ? 'border-sky-600 bg-sky-50 text-sky-900'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            高斯平方误差
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('binary');
+              setDistortion(0.12);
+            }}
+            className={`flex-1 rounded border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+              mode === 'binary'
+                ? 'border-sky-600 bg-sky-50 text-sky-900'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            二元汉明失真
+          </button>
+        </div>
+
+        <div>
+          <div className="flex justify-between text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="rd-slider">失真预算 D</label>
+            <span className="font-mono tabular-nums text-sky-700">{clampedD.toFixed(2)}</span>
+          </div>
+          <input
+            id="rd-slider"
+            type="range"
+            min={0.03}
+            max={maxD}
+            step={0.01}
+            value={clampedD}
+            onChange={(e) => setDistortion(Number(e.target.value))}
+            className="w-full accent-sky-600 cursor-pointer"
+          />
+        </div>
+
+        <div className="rounded border border-sky-200 bg-sky-50/50 p-3 flex items-center justify-between">
+          <span className="text-xs text-sky-800">最低所需码率 R(D)</span>
+          <span className="font-mono text-base font-bold tabular-nums text-sky-950">{curR.toFixed(3)} bit/符号</span>
+        </div>
+
+        <p className="text-xs text-slate-600 leading-relaxed">
+          {curR === 0
+            ? '已超过最大失真阈值 D_max：直接输出最优常数即可满足误差预算，所需传输码率为 0 bit！'
+            : mode === 'gaussian'
+              ? '高斯信源每多花 1 bit 速率，均方误差 D 降至原来的 1/4；若容量受限（如大模型参数不足），必然被迫向右滑向更高失真/幻觉区。'
+              : '二元信源 R(D)=h_b(0.4)-h_b(D)：曲线严格下凸，斜率 -β 决定了信息瓶颈中的压缩权衡力度。'}
+        </p>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * 4. Fisher Information Curvature & Cramér-Rao Bound Visualizer
+ */
+const FisherCrbWidget: React.FC = () => {
+  const [theta, setTheta] = useState(0.5);
+  const [nSamples, setNSamples] = useState(40);
+
+  const i1 = 1 / (theta * (1 - theta));
+  const iN = nSamples * i1;
+  const crb = 1 / iN;
+
+  const width = 420;
+  const height = 195;
+  const padL = 44;
+  const padR = 16;
+  const padT = 16;
+  const padB = 32;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const toX = (t: number) => padL + t * plotW;
+  const toY = (v: number) => padT + (1 - Math.min(25, v) / 25) * plotH;
+
+  const curvePath = useMemo(() => {
+    const pts: string[] = [];
+    for (let i = 5; i <= 95; i++) {
+      const t = i / 100;
+      const val = 1 / (t * (1 - t));
+      pts.push(`${i === 5 ? 'M' : 'L'}${toX(t).toFixed(1)},${toY(val).toFixed(1)}`);
+    }
+    return pts.join(' ');
+  }, []);
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+      <div className="lg:col-span-7">
+        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto bg-white rounded border border-slate-200">
+          {[0, 5, 10, 15, 20, 25].map((v) => (
+            <g key={v}>
+              <line x1={padL} y1={toY(v)} x2={width - padR} y2={toY(v)} stroke="#E2E8F0" strokeDasharray="3 3" />
+              <text x={padL - 8} y={toY(v) + 3.5} textAnchor="end" fontSize="10" fill="#64748B" className="font-mono">
+                {v}
+              </text>
+            </g>
+          ))}
+          <path d={curvePath} fill="none" stroke="#0284C7" strokeWidth="2.4" />
+          <circle cx={toX(theta)} cy={toY(i1)} r="5" fill="#D97706" />
+          <text x={padL + plotW / 2} y={height - 6} textAnchor="middle" fontSize="9.5" fill="#475569">
+            伯努利参数 θ（单样本 Fisher 信息 I₁(θ) = 1 / [θ(1-θ)]）
+          </text>
+        </svg>
+      </div>
+
+      <div className="lg:col-span-5 space-y-3">
+        <div>
+          <div className="flex justify-between text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="fisher-theta">真实参数 θ</label>
+            <span className="font-mono tabular-nums text-sky-700">{theta.toFixed(2)}</span>
+          </div>
+          <input
+            id="fisher-theta"
+            type="range"
+            min={0.08}
+            max={0.92}
+            step={0.02}
+            value={theta}
+            onChange={(e) => setTheta(Number(e.target.value))}
+            className="w-full accent-sky-600 cursor-pointer"
+          />
+        </div>
+
+        <div>
+          <div className="flex justify-between text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="fisher-n">独立样本量 n</label>
+            <span className="font-mono tabular-nums text-sky-700">{nSamples} 次</span>
+          </div>
+          <input
+            id="fisher-n"
+            type="range"
+            min={10}
+            max={200}
+            step={10}
+            value={nSamples}
+            onChange={(e) => setNSamples(Number(e.target.value))}
+            className="w-full accent-sky-600 cursor-pointer"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 text-center">
+          <div className="rounded border border-amber-200 bg-amber-50/50 p-2">
+            <div className="text-[11px] text-amber-800">单样本 I₁(θ)</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-amber-950">{i1.toFixed(2)}</div>
+          </div>
+          <div className="rounded border border-sky-200 bg-sky-50/50 p-2">
+            <div className="text-[11px] text-sky-800">CRB 方差下界</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-sky-950">{crb.toFixed(5)}</div>
+          </div>
+        </div>
+
+        <p className="text-xs text-slate-600 leading-relaxed">
+          {Math.abs(theta - 0.5) < 0.08
+            ? 'θ = 0.5 时伯努利不确定性最大，Fisher 信息取全局最小值 4，此时估计方差下界最大（最难精准估计）。'
+            : '当 θ 靠近 0 或 1 时，轻微改动 θ 都会造成 KL 散度剧增（I₁ 飙升），因此自然梯度 F⁻¹∇L 会自动缩小步长避免冲过界！'}
+        </p>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * 5. Fourier Transform Time-Frequency Scaling Duality Sandbox
+ */
+const FourierPulseWidget: React.FC = () => {
+  const [delta, setDelta] = useState(0.5); // half-width of rectangular pulse
+
+  const width = 420;
+  const height = 190;
+  const padL = 34;
+  const padR = 14;
+  const padT = 18;
+  const padB = 28;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const fRange = 4; // [-4, 4] Hz
+  const toFX = (f: number) => padL + ((f + fRange) / (2 * fRange)) * plotW;
+  const toFY = (val: number) => padT + (1 - val / 2.2) * plotH;
+
+  const sincPath = useMemo(() => {
+    const pts: string[] = [];
+    for (let i = 0; i <= 160; i++) {
+      const f = -fRange + (2 * fRange * i) / 160;
+      const amp = Math.abs(f) < 1e-4 ? 2 * delta : Math.abs(Math.sin(2 * Math.PI * delta * f) / (Math.PI * f));
+      pts.push(`${i === 0 ? 'M' : 'L'}${toFX(f).toFixed(1)},${toFY(amp).toFixed(1)}`);
+    }
+    return pts.join(' ');
+  }, [delta]);
+
+  const firstZero = 1 / (2 * delta);
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+      <div className="lg:col-span-7">
+        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto bg-white rounded border border-slate-200">
+          <line x1={padL} y1={toFY(0)} x2={width - padR} y2={toFY(0)} stroke="#CBD5E1" />
+          <line x1={toFX(0)} y1={padT} x2={toFX(0)} y2={padT + plotH} stroke="#E2E8F0" />
+          <path d={sincPath} fill="none" stroke="#0284C7" strokeWidth="2.2" />
+          {firstZero <= fRange && (
+            <>
+              <circle cx={toFX(firstZero)} cy={toFY(0)} r="3.5" fill="#D97706" />
+              <circle cx={toFX(-firstZero)} cy={toFY(0)} r="3.5" fill="#D97706" />
+            </>
+          )}
+          <text x={padL + plotW / 2} y={height - 6} textAnchor="middle" fontSize="9.5" fill="#475569">
+            频域幅度谱 |X(f)| = |sin(2πδf) / (πf)|（频率 f ∈ [-4, 4] Hz）
+          </text>
+        </svg>
+      </div>
+
+      <div className="lg:col-span-5 space-y-3">
+        <div>
+          <div className="flex justify-between text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="ft-delta">时域矩形脉冲半宽 δ</label>
+            <span className="font-mono tabular-nums text-sky-700">{delta.toFixed(2)} s（总宽 {(2 * delta).toFixed(2)} s）</span>
+          </div>
+          <input
+            id="ft-delta"
+            type="range"
+            min={0.15}
+            max={1.0}
+            step={0.05}
+            value={delta}
+            onChange={(e) => setDelta(Number(e.target.value))}
+            className="w-full accent-sky-600 cursor-pointer"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 text-center">
+          <div className="rounded border border-slate-200 bg-white p-2">
+            <div className="text-[11px] text-slate-500">直流峰值 X(0)</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-slate-900">{(2 * delta).toFixed(2)}</div>
+          </div>
+          <div className="rounded border border-amber-200 bg-amber-50/50 p-2">
+            <div className="text-[11px] text-amber-800">首零点带宽 1/(2δ)</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-amber-950">{firstZero.toFixed(2)} Hz</div>
+          </div>
+        </div>
+
+        <p className="text-xs text-slate-600 leading-relaxed">
+          拖动滑块压缩时域脉宽 δ：主瓣首零点 1/(2δ) 立刻向外扩张——这就是时频尺度反比律（不确定性原理的信号直觉）。
+        </p>
+      </div>
+    </div>
+  );
+};
+
+interface InteractiveWidgetHostProps {
+  widgetId: WidgetId;
+}
+
+const WIDGET_META: Record<WidgetId, { title: string; subtitle: string }> = {
+  'entropy-bsc': {
+    title: '交互沙盒 · 二元熵与 BSC / BEC 信道容量对比',
+    subtitle: '拖动参数实时观察翻转与擦除对信道容量的边界影响',
+  },
+  'kraft-huffman': {
+    title: '交互沙盒 · Kraft 预算与失配 KL 惩罚验证器',
+    subtitle: '调整分布与码长，直观验证 L - H(p) = D(p‖r) + log₂(1/c)',
+  },
+  'rate-distortion': {
+    title: '交互沙盒 · 率失真函数 R(D) 下凸曲线与零码率边界',
+    subtitle: '切换高斯/二元信源，观察失真预算与最小编码速率的权衡',
+  },
+  'fisher-crb': {
+    title: '交互沙盒 · Fisher 信息曲率与 Cramér-Rao 下界',
+    subtitle: '调节真实参数 θ 与样本数 n，观察估计方差极限变化',
+  },
+  'fourier-pulse': {
+    title: '交互沙盒 · 矩形脉冲与 sinc 频谱的时频尺度对偶',
+    subtitle: '压缩或拉宽时域脉冲，观察频谱主瓣的反向缩放',
+  },
+};
+
+export const InteractiveWidgetHost: React.FC<InteractiveWidgetHostProps> = ({ widgetId }) => {
+  const [resetKey, setResetKey] = useState(0);
+  const meta = WIDGET_META[widgetId];
+
+  return (
+    <section className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 my-5">
+      <div className="flex items-start justify-between gap-3 mb-3 pb-2.5 border-b border-slate-200/80">
+        <div>
+          <h4 className="text-sm font-semibold text-slate-900">{meta.title}</h4>
+          <p className="text-xs text-slate-500 mt-0.5">{meta.subtitle}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setResetKey((k) => k + 1)}
+          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-600 hover:text-slate-900 hover:border-slate-300 transition-colors cursor-pointer shrink-0"
+        >
+          <RotateCcw className="h-3 w-3" />
+          重置
+        </button>
+      </div>
+
+      <div key={resetKey}>
+        {widgetId === 'entropy-bsc' && <EntropyBscWidget />}
+        {widgetId === 'kraft-huffman' && <KraftHuffmanWidget />}
+        {widgetId === 'rate-distortion' && <RateDistortionWidget />}
+        {widgetId === 'fisher-crb' && <FisherCrbWidget />}
+        {widgetId === 'fourier-pulse' && <FourierPulseWidget />}
+      </div>
+    </section>
+  );
+};

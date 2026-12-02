@@ -1,0 +1,6 @@
+{
+  "name": "信科精要 · 信息科学经典理论速通台",
+  "description": "面向闭卷考试的信息科学经典理论高密度速通平台，支持费曼学习法、遗忘曲线到期提醒与随堂错题复习、本地直连AI思考链侧栏及多套低调护眼主题。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

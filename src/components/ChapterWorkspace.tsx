@@ -1,0 +1,641 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  BookOpen,
+  Bot,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Compass,
+  FileText,
+  GraduationCap,
+  Loader2,
+  PenLine,
+  Sparkles,
+} from 'lucide-react';
+import type {
+  AIConfig,
+  AIGradeResult,
+  BoundaryRecommendation,
+  Chapter,
+  Exercise,
+  KnowledgeUnit,
+  LearningState,
+} from '../types/learning';
+import { computeChapterMastery } from '../utils/srs';
+import { gradeAnswerWithAI, isAIConfigReady } from '../utils/aiClient';
+import { MarkdownMath } from './MarkdownMath';
+import { MathInputEditor } from './MathInputEditor';
+import { InteractiveWidgetHost } from './InteractiveWidgets';
+import { ExerciseCard } from './ExerciseCard';
+
+type WorkspaceTab = 'learn' | 'feynman' | 'practice';
+
+interface ChapterWorkspaceProps {
+  chapters: Chapter[];
+  activeChapterId: string;
+  activeUnitId: string;
+  onSelectUnit: (chapterId: string, unitId: string) => void;
+  state: LearningState;
+  recommendations: BoundaryRecommendation[];
+  aiConfig: AIConfig;
+  onToggleUnitComplete: (chapter: Chapter, unit: KnowledgeUnit) => void;
+  onSaveFeynman: (unitId: string, explanation: string, aiFeedback?: AIGradeResult) => void;
+  onExerciseOutcome: (params: {
+    exercise: Exercise;
+    userAnswer: string;
+    score: number;
+    aiFeedback?: AIGradeResult;
+  }) => void;
+  onAskAI: (prompt: string, contextLabel: string) => void;
+  onOpenAIConfig: () => void;
+}
+
+export const ChapterWorkspace: React.FC<ChapterWorkspaceProps> = ({
+  chapters,
+  activeChapterId,
+  activeUnitId,
+  onSelectUnit,
+  state,
+  recommendations,
+  aiConfig,
+  onToggleUnitComplete,
+  onSaveFeynman,
+  onExerciseOutcome,
+  onAskAI,
+  onOpenAIConfig,
+}) => {
+  const [tab, setTab] = useState<WorkspaceTab>('learn');
+  const [showAllChapterExercises, setShowAllChapterExercises] = useState(true);
+  const [activeSlidePath, setActiveSlidePath] = useState<string | null>(null);
+  const [feynmanDrafts, setFeynmanDrafts] = useState<Record<string, string>>({});
+  const [feynmanGrading, setFeynmanGrading] = useState(false);
+  const [feynmanThinking, setFeynmanThinking] = useState('');
+  const [feynmanThinkOpen, setFeynmanThinkOpen] = useState(false);
+  const [feynmanError, setFeynmanError] = useState<string | null>(null);
+  const [showRubric, setShowRubric] = useState(false);
+
+  const activeChapter = useMemo(
+    () => chapters.find((c) => c.id === activeChapterId) ?? chapters[0],
+    [chapters, activeChapterId],
+  );
+
+  const activeUnit = useMemo(
+    () => activeChapter?.units.find((u) => u.id === activeUnitId) ?? activeChapter?.units[0],
+    [activeChapter, activeUnitId],
+  );
+
+  // Group chapters by pedagogical stage
+  const groupedModules = useMemo(() => {
+    const groups: { title: string; items: Chapter[] }[] = [];
+    for (const ch of chapters) {
+      const existing = groups.find((g) => g.title === ch.moduleTitle);
+      if (existing) existing.items.push(ch);
+      else groups.push({ title: ch.moduleTitle, items: [ch] });
+    }
+    return groups;
+  }, [chapters]);
+
+  if (!activeChapter || !activeUnit) return null;
+
+  const isUnitCompleted = state.completedUnitIds.includes(activeUnit.id);
+  const savedFeynman = state.feynmanNotes[activeUnit.id];
+  const feynmanText = feynmanDrafts[activeUnit.id] ?? savedFeynman?.explanation ?? '';
+
+  const visibleExercises = showAllChapterExercises
+    ? activeChapter.exercises
+    : activeChapter.exercises.filter((ex) => ex.unitId === activeUnit.id);
+
+  const handleFeynmanAIGrade = async () => {
+    if (!feynmanText.trim()) return;
+    if (!isAIConfigReady(aiConfig)) {
+      onOpenAIConfig();
+      return;
+    }
+    setFeynmanGrading(true);
+    setFeynmanError(null);
+    setFeynmanThinking('');
+    try {
+      const res = await gradeAnswerWithAI(
+        aiConfig,
+        {
+          mode: 'feynman',
+          title: `费曼复述 · ${activeUnit.title}`,
+          prompt: activeUnit.feynmanPrompt,
+          referenceAnswer: `${activeUnit.oneLiner}\n\n${activeUnit.intuition}\n\n${activeUnit.formalContent}`,
+          rubricPoints: activeUnit.feynmanRubric,
+          userAnswer: feynmanText,
+        },
+        (t) => setFeynmanThinking(t),
+      );
+      onSaveFeynman(activeUnit.id, feynmanText, res);
+    } catch (err) {
+      setFeynmanError(err instanceof Error ? err.message : 'AI 费曼评估失败，请检查接口配置。');
+    } finally {
+      setFeynmanGrading(false);
+    }
+  };
+
+  const handleSelectUnitSafe = (chId: string, uId: string) => {
+    onSelectUnit(chId, uId);
+    setActiveSlidePath(null);
+    setFeynmanError(null);
+    setFeynmanThinking('');
+  };
+
+  const topRecommendation = recommendations[0];
+
+  return (
+    <div className="mx-auto max-w-[1380px] px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Left Navigation Sidebar: Pedagogical Curriculum Map */}
+      <aside className="lg:col-span-3 lg:sticky lg:top-20 space-y-4">
+        {/* Cognitive Boundary Priority Banner */}
+        {topRecommendation && (
+          <div className="rounded-lg border border-sky-200 bg-sky-50/60 p-3.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-sky-800">
+              <Compass className="h-3.5 w-3.5" />
+              当前认知边界推荐
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                handleSelectUnitSafe(topRecommendation.chapterId, topRecommendation.unitId);
+                setTab(topRecommendation.category === 'mistake-urgent' ? 'practice' : 'learn');
+              }}
+              className="mt-1.5 block w-full text-left group cursor-pointer"
+            >
+              <div className="text-xs font-semibold text-slate-900 group-hover:text-sky-800">
+                <span className="font-mono text-sky-700 mr-1.5">{topRecommendation.chapterCode}</span>
+                {topRecommendation.title}
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                {topRecommendation.reason}
+              </p>
+            </button>
+          </div>
+        )}
+
+        {/* Ordered Learning Stages */}
+        <nav aria-label="课程章节导航" className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+          <div className="border-b border-slate-200 px-3.5 py-2.5 bg-slate-50/70">
+            <div className="text-xs font-semibold text-slate-900">优化学习路线（非原课件序）</div>
+            <div className="text-[11px] text-slate-500 mt-0.5">先压后传、先 Fisher 后 MDL，消除前置断层</div>
+          </div>
+
+          <div className="divide-y divide-slate-100 max-h-[calc(100vh-260px)] overflow-y-auto">
+            {groupedModules.map((group) => (
+              <div key={group.title} className="p-2.5">
+                <div className="px-2 py-1 text-[11px] font-semibold text-slate-400 tracking-wide">
+                  {group.title}
+                </div>
+                <div className="mt-1 space-y-1">
+                  {group.items.map((ch) => {
+                    const masteryPct = Math.round(computeChapterMastery(ch, state) * 100);
+                    const isActiveCh = ch.id === activeChapter.id;
+
+                    return (
+                      <div key={ch.id} className="rounded-md overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectUnitSafe(ch.id, ch.units[0].id)}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left transition-colors cursor-pointer rounded-md ${
+                            isActiveCh
+                              ? 'bg-slate-900 text-white'
+                              : 'text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`font-mono text-[11px] font-semibold ${
+                                  isActiveCh ? 'text-sky-300' : 'text-sky-700'
+                                }`}
+                              >
+                                {ch.code}
+                              </span>
+                              <span className="text-xs font-medium truncate">{ch.title}</span>
+                            </div>
+                          </div>
+                          <span
+                            className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                              isActiveCh
+                                ? 'text-slate-300'
+                                : masteryPct >= 80
+                                  ? 'text-emerald-700 font-semibold'
+                                  : 'text-slate-400'
+                            }`}
+                          >
+                            {masteryPct}%
+                          </span>
+                        </button>
+
+                        {isActiveCh && (
+                          <div className="mt-1 ml-2 pl-2.5 border-l border-slate-200 space-y-0.5 py-0.5">
+                            {ch.units.map((u) => {
+                              const activeU = u.id === activeUnit.id;
+                              const doneU = state.completedUnitIds.includes(u.id);
+                              return (
+                                <button
+                                  key={u.id}
+                                  type="button"
+                                  onClick={() => handleSelectUnitSafe(ch.id, u.id)}
+                                  className={`w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors cursor-pointer ${
+                                    activeU
+                                      ? 'bg-sky-50 text-sky-900 font-semibold'
+                                      : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                                  }`}
+                                >
+                                  <span className="truncate">{u.title}</span>
+                                  {doneU && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </nav>
+      </aside>
+
+      {/* Main Learning Stage */}
+      <main className="lg:col-span-9 space-y-5 min-w-0">
+        {/* Chapter & Unit Header Card */}
+        <header className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono font-semibold text-sky-700">{activeChapter.code}</span>
+              <span>{activeChapter.title}</span>
+              <span className="text-slate-300">·</span>
+              <span className="inline-flex items-center gap-1">
+                <Clock className="h-3.5 w-3.5" />约 {activeUnit.estimatedMinutes} 分钟
+              </span>
+              <span className="text-slate-300">·</span>
+              <span>认知难度 L{activeUnit.difficulty}</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                onAskAI(
+                  `请用「功利速通」的方式帮我把【${activeUnit.title}】最核心的闭卷考点、必背公式与最容易丢分的坑总结成一张速记卡片。`,
+                  `${activeChapter.code} · ${activeUnit.title}`,
+                )
+              }
+              className="inline-flex items-center gap-1.5 font-medium text-sky-700 hover:text-sky-900 cursor-pointer"
+            >
+              <Bot className="h-3.5 w-3.5" />
+              让 AI 提炼本节闭卷速记卡
+            </button>
+          </div>
+
+          <h1 className="mt-2 font-editorial text-2xl font-bold text-slate-950 tracking-tight">
+            {activeUnit.title}
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">{activeUnit.subtitle}</p>
+
+          {/* Original Slide Reference Strip */}
+          {activeChapter.slides.length > 0 && (
+            <div className="mt-4 flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100">
+              <span className="text-xs font-medium text-slate-500">原版课件对照：</span>
+              {activeChapter.slides.map((slide) => {
+                const isOpen = activeSlidePath === slide.pdfPath;
+                return (
+                  <button
+                    key={slide.pdfPath}
+                    type="button"
+                    onClick={() => setActiveSlidePath(isOpen ? null : slide.pdfPath)}
+                    className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs transition-colors cursor-pointer ${
+                      isOpen
+                        ? 'border-sky-600 bg-sky-50 text-sky-900 font-medium'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-white'
+                    }`}
+                  >
+                    <FileText className="h-3.5 w-3.5 text-sky-700" />
+                    <span>{slide.label}</span>
+                    {slide.pageHint && <span className="text-[11px] text-slate-400">({slide.pageHint})</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Embedded PDF Viewer Drawer (safe inside iframe without window.open) */}
+          {activeSlidePath && (
+            <div className="mt-3 rounded-lg border border-slate-200 overflow-hidden bg-slate-100">
+              <div className="flex items-center justify-between px-3 py-1.5 bg-slate-800 text-white text-xs">
+                <span className="truncate font-mono">{activeSlidePath}</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveSlidePath(null)}
+                  className="text-slate-300 hover:text-white cursor-pointer"
+                >
+                  收起课件预览
+                </button>
+              </div>
+              <iframe
+                title="原版课件 PDF 预览"
+                src={activeSlidePath}
+                className="w-full h-[460px] bg-white"
+              />
+            </div>
+          )}
+
+          {/* 3-Mode Study Tabs */}
+          <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-4">
+            {[
+              { id: 'learn' as const, label: '1. 速通精讲与交互沙盒', icon: BookOpen },
+              { id: 'feynman' as const, label: '2. 费曼输出防伪懂', icon: PenLine },
+              {
+                id: 'practice' as const,
+                label: `3. 闭卷易考刷题 (${activeChapter.exercises.length})`,
+                icon: GraduationCap,
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200/80 hover:text-slate-950'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        </header>
+
+        {/* TAB 1: Learn & Interactive Exploration */}
+        {tab === 'learn' && (
+          <div className="space-y-5">
+            {/* One-Liner Essence + Intuition */}
+            <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="rounded-lg border border-sky-200 bg-sky-50/40 p-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-800 mb-1.5">
+                  一句话核心本质
+                </div>
+                <MarkdownMath content={activeUnit.oneLiner} compact />
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+                  物理直觉与类比
+                </div>
+                <MarkdownMath content={activeUnit.intuition} compact />
+              </div>
+            </section>
+
+            {/* Core Mathematical Content */}
+            <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+              <MarkdownMath content={activeUnit.formalContent} />
+
+              {/* Embedded Interactive Simulation Widget */}
+              {activeUnit.widgetId && <InteractiveWidgetHost widgetId={activeUnit.widgetId} />}
+
+              {/* Cognitive Boundary / Exam Traps */}
+              {activeUnit.boundaryTraps.length > 0 && (
+                <div className="mt-6 rounded-lg border border-amber-200 bg-amber-50/50 p-4 space-y-2.5">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
+                    <AlertCircle className="h-4 w-4 text-amber-700" />
+                    闭卷考试高频陷阱与认知边界
+                  </div>
+                  <ul className="space-y-2 text-sm text-amber-950/90 list-disc pl-5">
+                    {activeUnit.boundaryTraps.map((trap, idx) => (
+                      <li key={idx}>
+                        <MarkdownMath content={trap} compact />
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Action Bar */}
+              <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  onClick={() => onToggleUnitComplete(activeChapter, activeUnit)}
+                  className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                    isUnitCompleted
+                      ? 'border border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
+                      : 'bg-sky-700 text-white hover:bg-sky-800'
+                  }`}
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  {isUnitCompleted ? '已加入遗忘曲线复习队列（点击取消）' : '标记已学懂 · 加入遗忘曲线复习'}
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTab('feynman')}
+                    className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    下一步：费曼输出检验 →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('practice')}
+                    className="rounded-md bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                  >
+                    直接去刷闭卷题 →
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* TAB 2: Feynman Output */}
+        {tab === 'feynman' && (
+          <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="font-editorial text-lg font-bold text-slate-950">费曼输出检验：讲给外行听</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  合上课件，用你自己的话和关键公式复述下面问题；写不顺畅的地方，就是闭卷考试真正会卡壳的认知边界。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRubric((v) => !v)}
+                className="text-xs font-medium text-sky-700 hover:text-sky-900 cursor-pointer"
+              >
+                {showRubric ? '隐藏评分要点' : '偷看核心得分点'}
+              </button>
+            </div>
+
+            <div className="rounded-lg border border-sky-200 bg-sky-50/40 p-4">
+              <MarkdownMath content={activeUnit.feynmanPrompt} />
+            </div>
+
+            {showRubric && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1.5">
+                <div className="font-semibold text-slate-800">过关要点核对：</div>
+                <ul className="list-disc pl-5 space-y-1 text-slate-600">
+                  {activeUnit.feynmanRubric.map((pt, i) => (
+                    <li key={i}>
+                      <MarkdownMath content={pt} compact className="inline" />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <MathInputEditor
+              id={`feynman-${activeUnit.id}`}
+              label="你的费曼讲解笔记"
+              value={feynmanText}
+              onChange={(val) => setFeynmanDrafts((prev) => ({ ...prev, [activeUnit.id]: val }))}
+              rows={6}
+              placeholder="试着用大白话 + 核心 LaTeX 公式写出你的理解，例如：因为 $D(p\\|q)\\ge 0$..."
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={feynmanGrading || !feynmanText.trim()}
+                  onClick={handleFeynmanAIGrade}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-45 cursor-pointer"
+                >
+                  {feynmanGrading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  {feynmanGrading ? '本地直连 AI 诊断漏洞中...' : 'AI 费曼漏洞评估与打分'}
+                </button>
+                <button
+                  type="button"
+                  disabled={!feynmanText.trim()}
+                  onClick={() => onSaveFeynman(activeUnit.id, feynmanText)}
+                  className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
+                >
+                  仅保存费曼笔记
+                </button>
+              </div>
+
+              {savedFeynman && (
+                <span className="text-xs text-emerald-700 font-medium">
+                  已保存于 {new Date(savedFeynman.submittedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+                </span>
+              )}
+            </div>
+
+            {feynmanError && (
+              <div className="rounded-md border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
+                {feynmanError}
+              </div>
+            )}
+
+            {/* Feynman AI Evaluation Output */}
+            {(feynmanThinking || savedFeynman?.aiFeedback) && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-4 space-y-3">
+                {(feynmanThinking || savedFeynman?.aiFeedback?.thinking) && (
+                  <div className="rounded border border-slate-200 bg-white">
+                    <button
+                      type="button"
+                      aria-expanded={feynmanThinkOpen}
+                      onClick={() => setFeynmanThinkOpen((v) => !v)}
+                      className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-slate-600 cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        {feynmanThinkOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                        AI 费曼评审思考过程
+                      </span>
+                      <span className="text-[11px] text-slate-400">展开/收起</span>
+                    </button>
+                    {feynmanThinkOpen && (
+                      <div className="border-t border-slate-100 p-3 text-xs text-slate-600">
+                        <MarkdownMath content={feynmanThinking || savedFeynman?.aiFeedback?.thinking || ''} compact />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {savedFeynman?.aiFeedback && (
+                  <div className="space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold text-slate-900">
+                        费曼清晰度评分：<span className="font-mono">{savedFeynman.aiFeedback.score} / 100</span>
+                      </span>
+                      <span className={savedFeynman.aiFeedback.passed ? 'text-emerald-700 font-medium' : 'text-amber-700 font-medium'}>
+                        {savedFeynman.aiFeedback.passed ? '真懂过关' : '存在模糊区 · 建议补全'}
+                      </span>
+                    </div>
+                    <p className="text-slate-700 leading-relaxed">
+                      <strong>核心诊断：</strong>
+                      {savedFeynman.aiFeedback.masteryGap}
+                    </p>
+                    {savedFeynman.aiFeedback.weaknesses.length > 0 && (
+                      <ul className="list-disc pl-5 text-rose-800 space-y-0.5">
+                        {savedFeynman.aiFeedback.weaknesses.map((w, i) => (
+                          <li key={i}>{w}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* TAB 3: Closed-Book Practice */}
+        {tab === 'practice' && (
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-4 py-3">
+              <div className="text-xs text-slate-600">
+                本单元精选 <strong className="text-slate-900">{activeChapter.exercises.length}</strong> 道闭卷高频题（选择、计算与证明），答错或 AI 批改低于 75 分将<strong className="text-rose-700">自动收入错题本</strong>。
+              </div>
+              <div className="flex items-center gap-1.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setShowAllChapterExercises(true)}
+                  className={`rounded px-2.5 py-1 font-medium cursor-pointer ${
+                    showAllChapterExercises ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  本章全部 ({activeChapter.exercises.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAllChapterExercises(false)}
+                  className={`rounded px-2.5 py-1 font-medium cursor-pointer ${
+                    !showAllChapterExercises ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  仅当前小节
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {visibleExercises.map((ex) => (
+                <ExerciseCard
+                  key={ex.id}
+                  exercise={ex}
+                  chapterCode={activeChapter.code}
+                  attempt={state.attempts[ex.id]}
+                  mistake={state.mistakes[ex.id]}
+                  aiConfig={aiConfig}
+                  onOutcome={onExerciseOutcome}
+                  onAskAI={onAskAI}
+                  onOpenAIConfig={onOpenAIConfig}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+};
