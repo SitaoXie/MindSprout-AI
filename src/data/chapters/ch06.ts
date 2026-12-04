@@ -7,20 +7,9 @@ export const ch06: Chapter = {
   moduleTitle: '模块三 · 统计推断与信号频谱',
   code: 'CH 06',
   title: '最小描述长度原理（MDL）',
-  subtitle: '压缩即学习、两段式粗略 MDL、Shtarkov NML 泛化编码与参数复杂度',
-  prerequisites: ['ch02', 'ch04'],
-  slides: [
-    {
-      label: 'Lect.06a MDL 基础与两段式描述长度',
-      pdfPath: '/assets/aistudio/Lect.06a-MDL_15734df6.pdf',
-      pageHint: '43页 · 奥卡姆剃刀 / 柯氏复杂度 / Crude MDL',
-    },
-    {
-      label: 'Lect.06b 精细 MDL、NML 与参数复杂度',
-      pdfPath: '/assets/aistudio/Lect.06b-MDL_71d44416.pdf',
-      pageHint: '40页 · Regret / Shtarkov NML / Fisher几何',
-    },
-  ],
+  subtitle: '压缩即学习、两段式粗略 MDL、Shtarkov NML、贝叶斯 Jeffreys 先验与参数复杂度',
+  prerequisites: ['ch04', 'ch07'],
+  slides: [],
   units: [
     {
       id: 'ch06-u1',
@@ -46,6 +35,35 @@ $$L(H) + L(D|H) = L(H) - \\log_2 P(D|H)$$
 - $L(H)$：模型/假设自身的编码长度（复杂度惩罚）；
 - $L(D|H)$：给定模型后数据残差的负对数似然编码长度（拟合优度）。
 - **两段式 MDL 的致命弱点**：$L(H)$ 的编码方式存在**主观任意性**（换一套参数编码方案可能翻转模型排序），且两段编码并非严格最优（存在冗余）。`,
+      workedExample: {
+        title: '用两段式 MDL 计算直觉秒判“硬币是否公平”',
+        question:
+          '抛掷硬币 $n = 100$ 次观察到 55 次正面。比较两个候选假设：$H_0$（公平硬币 $\\theta=0.5$，无需额外编码参数，$L(H_0)=1$ bit）与 $H_1$（自由参数 $\\theta\\in[0,1]$，以精度 $1/\\sqrt{n}$ 编码参数需 $L(H_1)\\approx 1 + \\frac{1}{2}\\log_2 100 \\approx 4.32$ bit）。问两段式 MDL 更支持哪个假设？',
+        steps: [
+          '计算 $H_0$ 下的数据编码长：$L(D|H_0) = -\\log_2(0.5^{100}) = 100\\text{ bit}$，总码长 $L_0 = 1 + 100 = 101\\text{ bit}$。',
+          '计算 $H_1$（取 MLE $\\hat{\\theta}=0.55$）下的数据编码长：$L(D|H_1) = 100\\cdot h_b(0.55) \\approx 100\\times 0.9928 = 99.28\\text{ bit}$。',
+          '加上参数编码成本 $L(H_1)\\approx 4.32$ bit，总码长 $L_1 \\approx 99.28 + 4.32 = 103.60\\text{ bit} > 101\\text{ bit}$！',
+          '结论：多引入 1 个自由参数只省了 $0.72$ bit 数据残差，却花掉 $3.32$ bit 模型描述开销——MDL 果断选择更简约的 $H_0$（公平硬币）！',
+        ],
+        takeaway: '这就是奥卡姆剃刀的量化本质：**只有当增加参数带来的数据压缩收益 $-\\Delta\\log_2 P(D|\\hat{\\theta})$ 超过描述新参数的代价 $\\frac{\\Delta k}{2}\\log_2 n$ 时，复杂模型才值得采用！**',
+      },
+      memoryCards: [
+        {
+          name: '理想香农码长与分布对偶',
+          formula: '$$L_P(D) = -\\log_2 P(D) \\iff P(D) = 2^{-L(D)}$$',
+          condition: 'Kraft 不等式将概率模型选择完全转化为最短编码问题',
+        },
+        {
+          name: '两段式粗略 MDL 目标',
+          formula: '$$\\min_{H\\in\\mathcal{H}} \\; L(H) + L(D|H) = L(H) - \\log_2 P(D|H)$$',
+          condition: '缺陷：$L(H)$ 编码方案有任意性且存在冗余',
+        },
+        {
+          name: 'AIC vs BIC 惩罚项对比',
+          formula: '$\\text{AIC}:\\; -d_k \\quad$ vs $\\quad \\text{BIC}:\\; -\\frac{1}{2}d_k\\ln N$',
+          condition: '$N\\ge 8$ 时 BIC 比 AIC 更严厉惩罚复杂模型',
+        },
+      ],
       boundaryTraps: [
         '理想 MDL 基于**柯尔莫哥洛夫复杂度（Kolmogorov Complexity）** $K(D)$，但它在图灵机意义下**不可计算**；实用 MDL 因此限定在具体概率模型族 $\\mathcal{M}$ 内讨论压缩。',
         '注意区分 **点假设（Point Hypothesis，固定参数 $\\theta$ 的单个分布）** 与 **模型（Model，含自由参数的一族分布 $\\mathcal{M}=\\{P(\\cdot|\\theta)\\}$）**——精细 MDL 的精髓正是在于直接给整个模型族构造通用编码！',
@@ -60,11 +78,11 @@ $$L(H) + L(D|H) = L(H) - \\log_2 P(D|H)$$
     },
     {
       id: 'ch06-u2',
-      title: '精细 MDL、Shtarkov NML 与参数复杂度',
-      subtitle: '极小极大遗憾（Minimax Regret）与 Fisher 信息几何修正项',
+      title: '精细 MDL、Shtarkov NML 与 Jeffreys 先验几何衔接',
+      subtitle: '极小极大遗憾（Minimax Regret）、参数复杂度与贝叶斯混合编码大统一',
       difficulty: 3,
       estimatedMinutes: 16,
-      oneLiner: '精细 MDL 用归一化最大似然（NML）消除编码任意性，揭示模型复杂度不仅取决于参数个数 $k$，还取决于模型几何体积 $\\int\\sqrt{|I(\\theta)|}d\\theta$！',
+      oneLiner: '精细 MDL 用归一化最大似然（NML）消除编码任意性，揭示模型复杂度不仅取决于参数个数 $k$，还取决于由 Fisher 信息决定的几何体积 $\\int\\sqrt{|I(\\theta)|}d\\theta$！',
       intuition: '同样是 2 个参数的心理学定律（Stevens 幂律 vs Fechner 对数律），AIC 和 BIC 给它们打的复杂度罚分一模一样（都是 $k=2$）。但精细 MDL 发现其中一条曲线族“能扭出更多种数据形状”（参数空间体积更大），所以要罚得更重！',
       formalContent: `### 1. 通用编码与遗憾（Regret）
 相对事后诸葛亮（知道全部数据 $x^n$ 后挑出的最优 MLE $\\hat{\\theta}(x^n)$），任意通用编码 $\\bar{P}$ 在数据 $x^n$ 上的**遗憾**定义为多花的比特数：
@@ -76,12 +94,44 @@ $$\\bar{P}_{\\text{nml}}(x^n) = \\frac{P(x^n|\\hat{\\theta}(x^n))}{\\sum_{y^n} P
 此时所有数据序列上的遗憾完全相等，等于模型族的**参数复杂度（Parametric Complexity）**：
 $$\\text{COMP}_n(\\mathcal{M}) = \\log\\sum_{y^n} P(y^n|\\hat{\\theta}(y^n))$$
 
-### 3. 随机复杂度与大样本渐近展开（衔接 U06 费舍尔信息！）
-精细 MDL 模型选择准则就是最小化**随机复杂度（Stochastic Complexity）**：
+### 3. 随机复杂度渐近展开与 Jeffreys 先验大统一（无缝衔接 U06 Fisher 信息！）
+精细 MDL 最小化**随机复杂度**：
 $$-\\log \\bar{P}_{\\text{nml}}(D) = -\\log P(D|\\hat{\\theta}(D)) + \\text{COMP}_n(\\mathcal{M})$$
-当样本量 $n\\to\\infty$ 且满足正则条件时，参数复杂度有极其优美的渐近展开：
-$$\\text{COMP}_n(\\mathcal{M}) = \\underbrace{\\frac{k}{2}\\log\\frac{n}{2\\pi}}_{\\text{BIC同类维数项}} + \\underbrace{\\log\\int_\\Theta \\sqrt{\\det I(\\theta)}\\,d\\theta}_{\\text{模型函数形式/几何复杂度}} + o(1)$$
-其中 $I(\\theta)$ 正是你在前序单元已经攻克的——**Fisher 信息矩阵**！`,
+当样本量 $n\\to\\infty$ 且满足正则条件时：
+$$\\text{COMP}_n(\\mathcal{M}) = \\underbrace{\\frac{k}{2}\\log\\frac{n}{2\\pi}}_{\\text{BIC同类维数项}} + \\underbrace{\\log\\int_\\Theta \\sqrt{\\det I(\\theta)}\\,d\\theta}_{\\text{模型函数形式/Fisher几何体积}} + o(1)$$
+- **贝叶斯混合编码与 Jeffreys 先验的“顿悟桥梁”**：若构造贝叶斯边缘混合分布 $\\bar{P}_{\\text{Bayes}}(x^n) = \\int_\\Theta P(x^n|\\theta)\\pi(\\theta)\\,d\\theta$，通过拉普拉斯近似可知：当且仅当先验取为 **Jeffreys 无信息先验**：
+  $$\\pi_J(\\theta) = \\frac{\\sqrt{\\det I(\\theta)}}{\\int_\\Theta \\sqrt{\\det I(\\theta')}\\,d\\theta'}$$
+  贝叶斯混合编码与 Shtarkov NML 在大样本下达到**完全相同的极小极大渐近遗憾**（参数重参数化不变）！`,
+      widgetId: 'mdl-tradeoff',
+      workedExample: {
+        title: '用 1D 伯努利分布验证 Fisher 几何积分 $\\int_0^1 \\sqrt{I(\\theta)}\\,d\\theta = \\pi$',
+        question:
+          '在 U06 中我们已经算出伯努利分布单样本 Fisher 信息 $I(\\theta) = \\frac{1}{\\theta(1-\\theta)}$。请计算伯努利模型族的 Fisher 几何体积 $\\int_0^1\\sqrt{I(\\theta)}d\\theta$，并写出 $n$ 样本下伯努利模型参数复杂度的渐近近似式。',
+        steps: [
+          '代入 $I(\\theta) = \\frac{1}{\\theta(1-\\theta)}$，积分变为 $\\int_0^1 \\frac{d\\theta}{\\sqrt{\\theta(1-\\theta)}}$。',
+          '令三角换元 $\\theta = \\sin^2\\phi\\,(\\phi\\in[0,\\pi/2])$，则 $d\\theta = 2\\sin\\phi\\cos\\phi\\,d\\phi$，分母 $\\sqrt{\\theta(1-\\theta)} = \\sin\\phi\\cos\\phi$，二者精准约去！',
+          '直接积分得几何体积：$\\int_0^{\\pi/2} 2\\,d\\phi = \\pi$！',
+          '代回渐近公式（$k=1$）：$\\text{COMP}_n(\\text{Bern}) \\approx \\frac{1}{2}\\log\\frac{n}{2\\pi} + \\log\\pi = \\frac{1}{2}\\log\\frac{\\pi n}{2}$！（对 $n=2$ 代入 $\\frac{1}{2}\\log_2(\\pi) \\approx 0.83$，随 $n$ 增大极速逼近精确值）。',
+        ],
+        takeaway: '这就是先学 U06 Fisher 信息再学 U07 MDL 的终极回报：$\\sqrt{\\det I(\\theta)}$ 是统计流形上的体积元，既定义了 Jeffreys 先验，又直接给出了精细 MDL 的函数形式复杂度！',
+      },
+      memoryCards: [
+        {
+          name: 'Shtarkov NML 唯一极小极大解',
+          formula: '$$\\bar{P}_{\\text{nml}}(x^n) = \\frac{P(x^n|\\hat{\\theta}(x^n))}{\\sum_{y^n} P(y^n|\\hat{\\theta}(y^n))}$$',
+          condition: '对所有数据 $x^n$ 取得完全相等的最坏遗憾 $\\text{COMP}_n(\\mathcal{M})$',
+        },
+        {
+          name: '参数复杂度大样本渐近展开',
+          formula: '$$\\text{COMP}_n(\\mathcal{M}) = \\frac{k}{2}\\log\\frac{n}{2\\pi} + \\log\\int_\\Theta\\sqrt{\\det I(\\theta)}\\,d\\theta + o(1)$$',
+          condition: '比 BIC 多出常数阶的 Fisher 几何复杂度项',
+        },
+        {
+          name: 'Jeffreys 先验与 NML 等价桥',
+          formula: '$$\\pi_J(\\theta) \\propto \\sqrt{\\det I(\\theta)}$$',
+          condition: '配此先验的贝叶斯混合码渐近达到与 NML 相同的极小极大遗憾',
+        },
+      ],
       boundaryTraps: [
         '对比 BIC 与精细 MDL：BIC 只保留了 $\\frac{k}{2}\\log n$（只看参数维数 $k$ 和样本数 $n$），忽略了常数阶的几何项 $\\log\\int\\sqrt{|I(\\theta)|}d\\theta$；在中有限样本或比较同维数模型（如 Stevens vs Fechner）时，几何项起决定性作用！',
         'NML 的归一化分母 $\\sum_{y^n} P(y^n|\\hat{\\theta}(y^n))$ 在某些无界参数空间（如无界高斯分布）可能发散为无穷大，此时需要限制参数范围或改用条件 NML / 贝叶斯混合编码。',
@@ -91,7 +141,7 @@ $$\\text{COMP}_n(\\mathcal{M}) = \\underbrace{\\frac{k}{2}\\log\\frac{n}{2\\pi}}
         '指出 BIC 惩罚项 $\\frac{k}{2}\\ln n$ 仅依赖参数维数 $k$ 与样本量 $n$',
         '指出精细 MDL 的渐近展开多出几何复杂度项 $\\log\\int\\sqrt{\\det I(\\theta)}d\\theta$，它刻画了模型族在分布空间中能拟合的“可区分分布数量（几何体积）”',
       ],
-      tags: ['精细MDL', 'NML', '参数复杂度', 'Fisher信息'],
+      tags: ['精细MDL', 'NML', '参数复杂度', 'Jeffreys先验', 'Fisher信息'],
     },
   ],
   exercises: [
@@ -174,6 +224,27 @@ $$\\text{COMP}_n(\\mathcal{M}) = \\underbrace{\\frac{k}{2}\\log\\frac{n}{2\\pi}}
       rubricPoints: ['记住柯氏复杂度不可计算性', '掌握 Stevens vs Fechner 几何复杂度案例', '了解 NML 无界发散边界'],
       hint: '回想 NML 分母 $\\sum_{y^n} P(y^n|\\hat{\\theta}(y^n))$ 在无界连续空间上的收敛性问题。',
       tags: ['MDL', '精细MDL', '参数复杂度', 'Fisher信息'],
+    },
+    {
+      id: 'ch06-ex5',
+      chapterId: 'ch06',
+      unitId: 'ch06-u2',
+      type: 'choice',
+      difficulty: 2,
+      title: '【闭卷易考】贝叶斯混合编码与 Shtarkov NML 渐近等价的先验选择',
+      prompt: '在满足正则条件的参数模型族 $\\mathcal{M}=\\{P(\\cdot|\\theta)\\}$ 中，要使贝叶斯混合编码 $\\bar{P}_{\\text{Bayes}}(x^n)=\\int P(x^n|\\theta)\\pi(\\theta)d\\theta$ 在大样本下达到与 Shtarkov NML 相同的极小极大遗憾，先验 $\\pi(\\theta)$ 应选为：',
+      options: [
+        { id: 'A', text: '参数空间上的均匀先验 $\\pi(\\theta) = \\text{const}$' },
+        { id: 'B', text: 'Jeffreys 先验 $\\pi_J(\\theta) \\propto \\sqrt{\\det I(\\theta)}$' },
+        { id: 'C', text: '点质量先验 $\\pi(\\theta) = \\delta(\\theta - \\hat{\\theta}_{\\text{MLE}})$' },
+        { id: 'D', text: '反 Fisher 先验 $\\pi(\\theta) \\propto [\\det I(\\theta)]^{-1}$' },
+      ],
+      correctOptionIds: ['B'],
+      referenceAnswer:
+        '选 **B**。对贝叶斯边缘似然做拉普拉斯展开后，其负对数多出一项 $-\\log\\frac{\\pi(\\hat{\\theta})}{\\sqrt{\\det I(\\hat{\\theta})}}$；唯有令 $\\pi(\\theta) \\propto \\sqrt{\\det I(\\theta)}$（Jeffreys 先验），对不同 $\\hat{\\theta}$ 的遗憾才完全抵消为常数，与 NML 渐近完全一致！',
+      rubricPoints: ['记住 Jeffreys 先验 $\\pi_J(\\theta)\\propto\\sqrt{\\det I(\\theta)}$', '理解其消除对参数点 $\\hat{\\theta}$ 依赖实现极小极大遗憾'],
+      hint: '对照参数复杂度里的几何积分项 $\\int\\sqrt{\\det I(\\theta)}d\\theta$，看看归一化后的密度函数是什么！',
+      tags: ['Jeffreys先验', '精细MDL', 'Fisher信息'],
     },
   ],
 };

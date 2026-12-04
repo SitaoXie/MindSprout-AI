@@ -215,6 +215,10 @@ export default function App() {
     const u = ch?.units.find((unit) => unit.id === activeUnitId);
     if (!ch || !u) return null;
     return {
+      chapterId: ch.id,
+      chapterCode: ch.code,
+      unitId: u.id,
+      unitTitle: u.title,
       label: `${ch.code} · ${u.title}`,
       content: `${u.oneLiner}\n\n直觉：${u.intuition}\n\n核心内容：\n${u.formalContent}\n\n闭卷易错点：\n${u.boundaryTraps.join('\n')}`,
     };
@@ -669,6 +673,17 @@ export default function App() {
         onChangeThinkingEffort={handleChangeThinkingEffort}
         onOpenConfig={() => setAiConfigOpen(true)}
         activeContext={activeContext}
+        chapters={chapters}
+        onJumpToUnit={(chapterId, unitId) => {
+          const ch = chapters.find((c) => c.id === chapterId);
+          if (ch) {
+            const targetUnit = ch.units.find((u) => u.id === unitId) ?? ch.units[0];
+            if (targetUnit) {
+              handleSelectUnit(ch.id, targetUnit.id);
+              setView('learn');
+            }
+          }
+        }}
         pendingPrompt={pendingAIPrompt}
       />
 

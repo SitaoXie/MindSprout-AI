@@ -2,9 +2,11 @@ export type DifficultyLevel = 1 | 2 | 3;
 
 export type WidgetId =
   | 'entropy-bsc'
+  | 'kl-asymmetry'
   | 'kraft-huffman'
   | 'rate-distortion'
   | 'fisher-crb'
+  | 'mdl-tradeoff'
   | 'fourier-pulse';
 
 export type ExerciseType = 'choice' | 'multi' | 'calculation' | 'proof';
@@ -36,6 +38,19 @@ export interface SlideAsset {
   pageHint?: string;
 }
 
+export interface WorkedExample {
+  title: string;
+  question: string;
+  steps: string[];
+  takeaway: string;
+}
+
+export interface FormulaMemoryCard {
+  name: string;
+  formula: string;
+  condition?: string;
+}
+
 export interface KnowledgeUnit {
   id: string;
   title: string;
@@ -45,6 +60,8 @@ export interface KnowledgeUnit {
   oneLiner: string;
   intuition: string;
   formalContent: string;
+  workedExample?: WorkedExample;
+  memoryCards?: FormulaMemoryCard[];
   boundaryTraps: string[];
   feynmanPrompt: string;
   feynmanRubric: string[];
@@ -185,6 +202,8 @@ export interface AIModelOption {
   ownedBy?: string;
 }
 
+export type AIConnectionMode = 'direct-first' | 'direct-only' | 'proxy';
+
 export interface AIConfig {
   preset: AIProviderPreset;
   protocol: 'openai' | 'gemini';
@@ -194,12 +213,21 @@ export interface AIConfig {
   temperature: number;
   thinkingEffort: ThinkingEffort;
   showThinkingByDefault: boolean;
+  connectionMode?: AIConnectionMode;
+}
+
+export interface ImageAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  dataUrl: string;
 }
 
 export interface AIMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  images?: ImageAttachment[];
   thinking?: string;
   style?: AIStyleId;
   contextLabel?: string;
@@ -208,3 +236,16 @@ export interface AIMessage {
   isStreaming?: boolean;
   isError?: boolean;
 }
+
+export interface AIChatSession {
+  id: string;
+  chapterId: string;
+  chapterCode: string;
+  unitId: string;
+  unitTitle: string;
+  title: string;
+  messages: AIMessage[];
+  createdAt: number;
+  updatedAt: number;
+}
+

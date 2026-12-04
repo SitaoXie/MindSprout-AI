@@ -616,6 +616,298 @@ const FourierPulseWidget: React.FC = () => {
   );
 };
 
+/**
+ * 6. KL Divergence Asymmetry & Cross-Entropy Sandbox (for U02)
+ */
+const KlAsymmetryWidget: React.FC = () => {
+  const [p, setP] = useState(0.2);
+  const [q, setQ] = useState(0.75);
+
+  const klBern = (a: number, b: number) => {
+    const ca = Math.min(0.99, Math.max(0.01, a));
+    const cb = Math.min(0.99, Math.max(0.01, b));
+    return ca * Math.log2(ca / cb) + (1 - ca) * Math.log2((1 - ca) / (1 - cb));
+  };
+
+  const hP = hb(p);
+  const dPQ = klBern(p, q);
+  const dQP = klBern(q, p);
+  const crossH = hP + dPQ;
+
+  const width = 420;
+  const height = 195;
+  const padL = 44;
+  const padR = 16;
+  const padT = 16;
+  const padB = 32;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+  const maxKl = 3.2;
+
+  const toX = (val: number) => padL + val * plotW;
+  const toY = (val: number) => padT + (1 - Math.min(maxKl, val) / maxKl) * plotH;
+
+  const { forwardPath, reversePath } = useMemo(() => {
+    const fPts: string[] = [];
+    const rPts: string[] = [];
+    for (let i = 3; i <= 97; i++) {
+      const xVal = i / 100;
+      fPts.push(`${i === 3 ? 'M' : 'L'}${toX(xVal).toFixed(1)},${toY(klBern(p, xVal)).toFixed(1)}`);
+      rPts.push(`${i === 3 ? 'M' : 'L'}${toX(xVal).toFixed(1)},${toY(klBern(xVal, p)).toFixed(1)}`);
+    }
+    return { forwardPath: fPts.join(' '), reversePath: rPts.join(' ') };
+  }, [p]);
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+      <div className="lg:col-span-7">
+        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto bg-white rounded border border-slate-200">
+          {[0, 0.8, 1.6, 2.4, 3.2].map((v) => (
+            <g key={v}>
+              <line x1={padL} y1={toY(v)} x2={width - padR} y2={toY(v)} stroke="#E2E8F0" strokeDasharray="3 3" />
+              <text x={padL - 8} y={toY(v) + 3.5} textAnchor="end" fontSize="10" fill="#64748B" className="font-mono">
+                {v.toFixed(1)}
+              </text>
+            </g>
+          ))}
+          <line x1={toX(p)} y1={padT} x2={toX(p)} y2={padT + plotH} stroke="#CBD5E1" strokeDasharray="4 3" />
+          <path d={forwardPath} fill="none" stroke="#0284C7" strokeWidth="2.3" />
+          <path d={reversePath} fill="none" stroke="#D97706" strokeWidth="2.1" strokeDasharray="5 3" />
+          <circle cx={toX(q)} cy={toY(dPQ)} r="4.5" fill="#0284C7" />
+          <circle cx={toX(q)} cy={toY(dQP)} r="4.5" fill="#D97706" />
+          <text x={padL + plotW / 2} y={height - 6} textAnchor="middle" fontSize="9.5" fill="#475569">
+            模型分布参数 q（固定真实分布 p = {p.toFixed(2)}，纵轴单位 bit）
+          </text>
+        </svg>
+        <div className="mt-2 flex flex-wrap gap-4 text-xs text-slate-600">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-4 bg-sky-600 inline-block" /> 正向 D(p‖q)
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-4 border-t-2 border-dashed border-amber-600 inline-block" /> 反向 D(q‖p)
+          </span>
+        </div>
+      </div>
+
+      <div className="lg:col-span-5 space-y-3">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <div className="flex justify-between text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="kl-p">真实分布 p</label>
+              <span className="font-mono tabular-nums text-sky-700">{p.toFixed(2)}</span>
+            </div>
+            <input
+              id="kl-p"
+              type="range"
+              min={0.05}
+              max={0.95}
+              step={0.05}
+              value={p}
+              onChange={(e) => setP(Number(e.target.value))}
+              className="w-full accent-sky-600 cursor-pointer"
+            />
+          </div>
+          <div>
+            <div className="flex justify-between text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="kl-q">模型分布 q</label>
+              <span className="font-mono tabular-nums text-amber-700">{q.toFixed(2)}</span>
+            </div>
+            <input
+              id="kl-q"
+              type="range"
+              min={0.05}
+              max={0.95}
+              step={0.05}
+              value={q}
+              onChange={(e) => setQ(Number(e.target.value))}
+              className="w-full accent-amber-600 cursor-pointer"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="rounded border border-slate-200 bg-white p-2">
+            <div className="text-[11px] text-slate-500">交叉熵 H(p,q)</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-slate-900">{crossH.toFixed(3)}</div>
+          </div>
+          <div className="rounded border border-sky-200 bg-sky-50/50 p-2">
+            <div className="text-[11px] text-sky-700">D(p‖q)</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-sky-900">{dPQ.toFixed(3)}</div>
+          </div>
+          <div className="rounded border border-amber-200 bg-amber-50/50 p-2">
+            <div className="text-[11px] text-amber-800">D(q‖p)</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-amber-950">{dQP.toFixed(3)}</div>
+          </div>
+        </div>
+
+        <p className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-700">
+          {Math.abs(p - q) < 0.01
+            ? '当 p = q 时，D(p‖q) = D(q‖p) = 0，此时交叉熵 H(p,q) 恰好等于最小下界 H(p) = ' + hP.toFixed(3) + ' bit。'
+            : `直观验证非对称性：D(p‖q) = ${dPQ.toFixed(3)} ≠ D(q‖p) = ${dQP.toFixed(3)}；且交叉熵 H(p,q) = H(p) (${hP.toFixed(3)}) + D(p‖q) (${dPQ.toFixed(3)})。`}
+        </p>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * 7. MDL Occam's Razor Tradeoff Sandbox (for U07)
+ */
+const MdlTradeoffWidget: React.FC = () => {
+  const [k, setK] = useState(6); // start in overfit region so both optimal k* and current k are clearly visible
+  const [nSamples, setNSamples] = useState(60);
+
+  // Synthetic true cubic-like data-generating process:
+  // Residual coding length L(D|H) drops fast up to k=3, then marginally overfits noise
+  const calcLengths = (deg: number, n: number) => {
+    const bias = deg <= 3 ? 38 * Math.exp(-0.95 * (deg - 1)) : 38 * Math.exp(-1.9);
+    const overfitGain = Math.min(deg, 9) * 0.42;
+    const dataNll = (n / 60) * (46 + bias) - overfitGain;
+    const bicTerm = 0.5 * deg * Math.log2(n / (2 * Math.PI));
+    const geomTerm = 0.35 * deg * Math.log2(1 + 0.6 * deg); // Fisher geometric volume growth
+    const comp = Math.max(0.5, bicTerm + geomTerm);
+    return { dataNll, comp, total: dataNll + comp };
+  };
+
+  const points = useMemo(() => {
+    return Array.from({ length: 9 }, (_, idx) => {
+      const deg = idx + 1;
+      return { deg, ...calcLengths(deg, nSamples) };
+    });
+  }, [nSamples]);
+
+  const bestPoint = useMemo(
+    () => points.reduce((best, cur) => (cur.total < best.total ? cur : best), points[0]),
+    [points]
+  );
+
+  const cur = points[k - 1];
+  const maxVal = Math.max(...points.map((pt) => pt.total)) * 1.08;
+
+  const width = 420;
+  const height = 208;
+  const padL = 44;
+  const padR = 16;
+  const padT = 16;
+  const padB = 40;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const toX = (deg: number) => padL + ((deg - 1) / 8) * plotW;
+  const toY = (val: number) => padT + (1 - Math.min(maxVal, val) / maxVal) * plotH;
+
+  const pathOf = (pick: (p: (typeof points)[number]) => number) =>
+    points.map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.deg).toFixed(1)},${toY(pick(pt)).toFixed(1)}`).join(' ');
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+      <div className="lg:col-span-7">
+        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto bg-white rounded border border-slate-200">
+          {[0.25, 0.5, 0.75, 1].map((frac) => {
+            const v = frac * maxVal;
+            return (
+              <g key={frac}>
+                <line x1={padL} y1={toY(v)} x2={width - padR} y2={toY(v)} stroke="#E2E8F0" strokeDasharray="3 3" />
+                <text x={padL - 8} y={toY(v) + 3.5} textAnchor="end" fontSize="10" fill="#64748B" className="font-mono">
+                  {Math.round(v)}
+                </text>
+              </g>
+            );
+          })}
+          {points.map((pt) => (
+            <text key={pt.deg} x={toX(pt.deg)} y={height - 22} textAnchor="middle" fontSize="10" fill="#64748B" className="font-mono">
+              k={pt.deg}
+            </text>
+          ))}
+          <path d={pathOf((pt) => pt.dataNll)} fill="none" stroke="#94A3B8" strokeWidth="1.8" strokeDasharray="4 3" />
+          <path d={pathOf((pt) => pt.comp)} fill="none" stroke="#D97706" strokeWidth="1.9" strokeDasharray="5 3" />
+          <path d={pathOf((pt) => pt.total)} fill="none" stroke="#0284C7" strokeWidth="2.5" />
+
+          {/* Optimal MDL minimum marker with outer emerald ring */}
+          <circle cx={toX(bestPoint.deg)} cy={toY(bestPoint.total)} r="8.5" fill="none" stroke="#10B981" strokeWidth="1.8" />
+          <circle cx={toX(bestPoint.deg)} cy={toY(bestPoint.total)} r="4.8" fill="#059669" />
+          {/* Current selected k marker */}
+          <circle cx={toX(cur.deg)} cy={toY(cur.total)} r="4.5" fill="#0284C7" stroke="#FFFFFF" strokeWidth="1.5" />
+
+          <text x={padL + plotW / 2} y={height - 5} textAnchor="middle" fontSize="9.5" fill="#475569">
+            模型参数维数 k（绿环 = MDL 最优维数 k* = {bestPoint.deg}）
+          </text>
+        </svg>
+        <div className="mt-2 flex flex-wrap gap-4 text-xs text-slate-600">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-4 bg-sky-600 inline-block" /> 总随机复杂度 −log P_nml
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-4 border-t-2 border-dashed border-slate-400 inline-block" /> 拟合残差 L(D|H)
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-4 border-t-2 border-dashed border-amber-600 inline-block" /> 参数复杂度 COMP_n
+          </span>
+        </div>
+      </div>
+
+      <div className="lg:col-span-5 space-y-3">
+        <div>
+          <div className="flex justify-between text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="mdl-k">候选模型自由参数数 k</label>
+            <span className="font-mono tabular-nums text-sky-700 font-semibold">k = {k}</span>
+          </div>
+          <input
+            id="mdl-k"
+            type="range"
+            min={1}
+            max={9}
+            step={1}
+            value={k}
+            onChange={(e) => setK(Number(e.target.value))}
+            className="w-full accent-sky-600 cursor-pointer"
+          />
+        </div>
+
+        <div>
+          <div className="flex justify-between text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="mdl-n">观测样本量 n</label>
+            <span className="font-mono tabular-nums text-slate-700">{nSamples} 条</span>
+          </div>
+          <input
+            id="mdl-n"
+            type="range"
+            min={20}
+            max={180}
+            step={20}
+            value={nSamples}
+            onChange={(e) => setNSamples(Number(e.target.value))}
+            className="w-full accent-sky-600 cursor-pointer"
+          />
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="rounded border border-slate-200 bg-white p-2">
+            <div className="text-[11px] text-slate-500">残差 L(D|H)</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-slate-800">{cur.dataNll.toFixed(1)}</div>
+          </div>
+          <div className="rounded border border-amber-200 bg-amber-50/50 p-2">
+            <div className="text-[11px] text-amber-800">复杂度 COMP</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-amber-950">{cur.comp.toFixed(1)}</div>
+          </div>
+          <div className="rounded border border-sky-200 bg-sky-50/50 p-2">
+            <div className="text-[11px] text-sky-700">总比特数</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-sky-950">{cur.total.toFixed(1)}</div>
+          </div>
+        </div>
+
+        <p className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-700">
+          {k === bestPoint.deg
+            ? `命中奥卡姆剃刀最优点 k* = ${bestPoint.deg}！纯 MLE 会一路选到 k=9（残差最低），但精细 MDL 惩罚了暴涨的复杂度。`
+            : k < bestPoint.deg
+              ? `当前 k = ${k} 处于欠拟合区：残差码长 L(D|H) 过大，增加参数带来的压缩收益远大于复杂度罚分。`
+              : `当前 k = ${k} 进入过拟合区：新参数只是在背噪声，残差微降却让 COMP_n 大幅上升，总码长反而变长！`}
+        </p>
+      </div>
+    </div>
+  );
+};
+
 interface InteractiveWidgetHostProps {
   widgetId: WidgetId;
 }
@@ -624,6 +916,10 @@ const WIDGET_META: Record<WidgetId, { title: string; subtitle: string }> = {
   'entropy-bsc': {
     title: '交互沙盒 · 二元熵与 BSC / BEC 信道容量对比',
     subtitle: '拖动参数实时观察翻转与擦除对信道容量的边界影响',
+  },
+  'kl-asymmetry': {
+    title: '交互沙盒 · 交叉熵与 KL 散度非对称性实验室',
+    subtitle: '调节真实分布 p 与模型分布 q，直观验证 D(p‖q) ≠ D(q‖p) 与 H(p,q) = H(p) + D(p‖q)',
   },
   'kraft-huffman': {
     title: '交互沙盒 · Kraft 预算与失配 KL 惩罚验证器',
@@ -636,6 +932,10 @@ const WIDGET_META: Record<WidgetId, { title: string; subtitle: string }> = {
   'fisher-crb': {
     title: '交互沙盒 · Fisher 信息曲率与 Cramér-Rao 下界',
     subtitle: '调节真实参数 θ 与样本数 n，观察估计方差极限变化',
+  },
+  'mdl-tradeoff': {
+    title: '交互沙盒 · 精细 MDL 奥卡姆剃刀与参数复杂度权衡',
+    subtitle: '滑动模型维数 k 与样本量 n，实时观察拟合残差与参数复杂度 COMP_n 如何交叉定出最优模型',
   },
   'fourier-pulse': {
     title: '交互沙盒 · 矩形脉冲与 sinc 频谱的时频尺度对偶',
@@ -666,9 +966,11 @@ export const InteractiveWidgetHost: React.FC<InteractiveWidgetHostProps> = ({ wi
 
       <div key={resetKey}>
         {widgetId === 'entropy-bsc' && <EntropyBscWidget />}
+        {widgetId === 'kl-asymmetry' && <KlAsymmetryWidget />}
         {widgetId === 'kraft-huffman' && <KraftHuffmanWidget />}
         {widgetId === 'rate-distortion' && <RateDistortionWidget />}
         {widgetId === 'fisher-crb' && <FisherCrbWidget />}
+        {widgetId === 'mdl-tradeoff' && <MdlTradeoffWidget />}
         {widgetId === 'fourier-pulse' && <FourierPulseWidget />}
       </div>
     </section>

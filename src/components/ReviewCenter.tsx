@@ -372,7 +372,9 @@ export const ReviewCenter: React.FC<ReviewCenterProps> = ({
               </button>
             </div>
 
-            <h3 className="font-editorial text-xl font-bold text-slate-950">{activeCard.title}</h3>
+            <h3 className="font-editorial text-xl font-bold text-slate-950">
+              <MarkdownMath content={activeCard.title} inline className="text-slate-950" />
+            </h3>
             <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
                 第一步 · 闭卷主动回忆（先在脑中或纸上默写公式与边界条件）

@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Globe,
   Loader2,
   Lock,
   RefreshCw,
@@ -11,11 +12,22 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { AIConfig, AIModelOption, AIProviderPreset, ThinkingEffort } from '../types/learning';
+import type {
+  AIConfig,
+  AIConnectionMode,
+  AIModelOption,
+  AIProviderPreset,
+  ThinkingEffort,
+} from '../types/learning';
 import {
+  AI_CONNECTION_MODES,
   AI_PROVIDER_PRESETS,
+  buildGeminiStreamUrl,
+  buildOpenAIChatUrl,
   fetchAvailableModels,
   getThinkingEffortMeta,
+  isLocalOrPrivateUrl,
+  normalizeBaseUrl,
   testAIConnection,
   THINKING_EFFORT_OPTIONS,
 } from '../utils/aiClient';
@@ -60,6 +72,15 @@ export const AIConfigModal: React.FC<AIConfigModalProps> = ({
   const activePresetMeta =
     AI_PROVIDER_PRESETS.find((p) => p.id === draft.preset) ?? AI_PROVIDER_PRESETS[0];
   const activeEffortMeta = getThinkingEffortMeta(draft.thinkingEffort);
+  const activeConnectionMode: AIConnectionMode = draft.connectionMode ?? 'direct-first';
+  const activeConnectionMeta =
+    AI_CONNECTION_MODES.find((m) => m.id === activeConnectionMode) ?? AI_CONNECTION_MODES[0];
+  const isDraftLocal = isLocalOrPrivateUrl(draft.baseUrl);
+  const resolvedChatPreview = draft.baseUrl.trim()
+    ? draft.protocol === 'gemini'
+      ? buildGeminiStreamUrl(draft.baseUrl, draft.model || 'gemini-2.5-flash', '')
+      : buildOpenAIChatUrl(draft.baseUrl)
+    : '';
 
   const handleSelectPreset = (presetId: AIProviderPreset) => {
     const meta = AI_PROVIDER_PRESETS.find((p) => p.id === presetId);
@@ -84,6 +105,7 @@ export const AIConfigModal: React.FC<AIConfigModalProps> = ({
       protocol: draft.protocol,
       baseUrl: draft.baseUrl,
       apiKey: draft.apiKey,
+      connectionMode: activeConnectionMode,
     });
     setFetchedModels(res.models);
     setModelFetchStatus({ ok: res.ok, message: res.message });
@@ -96,14 +118,22 @@ export const AIConfigModal: React.FC<AIConfigModalProps> = ({
   const handleTest = async () => {
     setTesting(true);
     setTestResult(null);
-    const res = await testAIConnection(draft);
+    const res = await testAIConnection({
+      ...draft,
+      baseUrl: normalizeBaseUrl(draft.baseUrl),
+      connectionMode: activeConnectionMode,
+    });
     setTestResult(res);
     setTesting(false);
   };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    onSave(draft);
+    onSave({
+      ...draft,
+      baseUrl: normalizeBaseUrl(draft.baseUrl) || draft.baseUrl.trim(),
+      connectionMode: activeConnectionMode,
+    });
     onClose();
   };
 
@@ -175,17 +205,22 @@ export const AIConfigModal: React.FC<AIConfigModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
               <label htmlFor="cfg-baseurl" className="block text-xs font-semibold text-slate-700 mb-1">
-                Base URL（接口地址）
+                Base URL（接口地址，支持只填域名或完整 /chat/completions 路径）
               </label>
               <input
                 id="cfg-baseurl"
-                type="url"
+                type="text"
                 required
                 value={draft.baseUrl}
                 onChange={(e) => setDraft((prev) => ({ ...prev, baseUrl: e.target.value }))}
-                placeholder="http://localhost:11434/v1"
+                placeholder="http://localhost:11434/v1 或 https://api.example.com/v1"
                 className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
               />
+              {resolvedChatPreview && (
+                <div className="mt-1 text-[11px] text-slate-500 font-mono truncate" title={resolvedChatPreview}>
+                  实际对话端点：POST {resolvedChatPreview}
+                </div>
+              )}
             </div>
 
             <div className="sm:col-span-2">
@@ -332,6 +367,46 @@ export const AIConfigModal: React.FC<AIConfigModalProps> = ({
               </div>
               <p className="text-[11px] text-slate-500 leading-relaxed">
                 {activeEffortMeta.desc}（OpenAI/Ollama 兼容接口发送 <code className="font-mono">reasoning_effort</code>，Gemini 映射为 <code className="font-mono">thinkingBudget</code>；不支持该参数的旧接口会自动降级重试）。
+              </p>
+            </div>
+
+            {/* Request Transport / CORS Compatibility Mode */}
+            <div className="sm:col-span-2 rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                  <Globe className="h-3.5 w-3.5 text-sky-700" />
+                  请求通道（解决 curl 可通但浏览器 CORS 拦截）
+                </div>
+                <span className="font-mono text-[11px] text-sky-700">{activeConnectionMeta.shortLabel}</span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="请求通道策略">
+                {AI_CONNECTION_MODES.map((opt) => {
+                  const active = activeConnectionMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setDraft((prev) => ({ ...prev, connectionMode: opt.id }))}
+                      className={`rounded-md border px-2 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                        active
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                {activeConnectionMeta.desc}
+                {isDraftLocal && (
+                  <span className="block mt-1 text-amber-800">
+                    当前为本机/内网地址，仅支持由你的浏览器直接访问（请确保本地模型服务端已允许 CORS，如 Ollama 设置 <code className="font-mono">OLLAMA_ORIGINS="*"</code>）。
+                  </span>
+                )}
               </p>
             </div>
 

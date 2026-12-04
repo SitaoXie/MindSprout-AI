@@ -15,6 +15,7 @@ import type {
   AIGradeResult,
   Exercise,
   ExerciseAttempt,
+  ImageAttachment,
   MistakeRecord,
 } from '../types/learning';
 import { gradeObjectiveExercise, MISTAKE_GRADUATION_STREAK } from '../utils/mistakes';
@@ -70,6 +71,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   const isObjective = exercise.type === 'choice' || exercise.type === 'multi';
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [textAnswer, setTextAnswer] = useState<string>(attempt?.userAnswer ?? '');
+  const [answerImages, setAnswerImages] = useState<ImageAttachment[]>([]);
   const [showHint, setShowHint] = useState(false);
   const [showSolution, setShowSolution] = useState(Boolean(attempt && !drillMode));
   const [localFeedback, setLocalFeedback] = useState<string | null>(null);
@@ -102,7 +104,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   };
 
   const handleAIGrade = async () => {
-    if (!textAnswer.trim()) return;
+    if (!textAnswer.trim() && answerImages.length === 0) return;
     if (!isAIConfigReady(aiConfig)) {
       onOpenAIConfig();
       return;
@@ -120,6 +122,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
           referenceAnswer: exercise.referenceAnswer,
           rubricPoints: exercise.rubricPoints,
           userAnswer: textAnswer,
+          userImages: answerImages.length > 0 ? answerImages : undefined,
         },
         (think) => setLiveThinking(think),
       );
@@ -127,12 +130,12 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
       setShowSolution(true);
       onOutcome({
         exercise,
-        userAnswer: textAnswer,
+        userAnswer: textAnswer.trim() || `[附带 ${answerImages.length} 张手写图作答]`,
         score: result.score,
         aiFeedback: result,
       });
     } catch (err) {
-      setAiError(err instanceof Error ? err.message : '本地直连 AI 批改失败，请检查接口配置。');
+      setAiError(err instanceof Error ? err.message : 'AI 批改失败，请检查接口配置（附带图片需使用支持视觉的模型）。');
     } finally {
       setAiGrading(false);
     }
@@ -211,7 +214,9 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
       </div>
 
       {/* Title & Prompt */}
-      <h4 className="mt-3.5 text-base font-semibold text-slate-900">{exercise.title}</h4>
+      <h4 className="mt-3.5 text-base font-semibold text-slate-900">
+        <MarkdownMath content={exercise.title} inline className="text-slate-900" />
+      </h4>
       <div className="mt-2">
         <MarkdownMath content={exercise.prompt} />
       </div>
@@ -277,24 +282,26 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
         <div className="mt-4 space-y-3">
           <MathInputEditor
             id={`ans-${exercise.id}`}
-            label="你的解答（Markdown + LaTeX）"
+            label="你的解答（Markdown + LaTeX / 手写图）"
             value={textAnswer}
             onChange={setTextAnswer}
+            images={answerImages}
+            onImagesChange={setAnswerImages}
             rows={4}
             defaultPreview={true}
-            placeholder="写出核心推导步骤与最终公式，如 $$I(X;Y) = H(Y) - H(Y|X)$$..."
+            placeholder="写出核心推导步骤与最终公式，如 $$I(X;Y) = H(Y) - H(Y|X)$$，或直接 Ctrl+V 粘贴手写解答照片..."
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={aiGrading || !textAnswer.trim()}
+                disabled={aiGrading || (!textAnswer.trim() && answerImages.length === 0)}
                 onClick={handleAIGrade}
                 className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >
                 {aiGrading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                {aiGrading ? '本地直连 AI 批改中...' : 'AI 智能批改与漏洞诊断'}
+                {aiGrading ? 'AI 批改中...' : 'AI 智能批改与漏洞诊断'}
               </button>
 
               <button
@@ -328,7 +335,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
       {showHint && (
         <div className="mt-3 rounded-md border border-amber-200 bg-amber-50/60 px-3.5 py-2.5 text-xs text-amber-950">
           <span className="font-semibold">破题提示：</span>
-          <MarkdownMath content={exercise.hint} compact className="inline" />
+          <MarkdownMath content={exercise.hint} inline className="text-amber-950" />
         </div>
       )}
 
@@ -405,19 +412,21 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                 </span>
               </div>
 
-              <p className="text-xs leading-relaxed text-slate-700">
+              <div className="text-xs leading-relaxed text-slate-700">
                 <span className="font-semibold text-slate-900">核心诊断：</span>
-                {latestGrade.masteryGap}
-              </p>
+                <MarkdownMath content={latestGrade.masteryGap} inline className="text-slate-700" />
+              </div>
 
               {(latestGrade.strengths.length > 0 || latestGrade.weaknesses.length > 0) && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
                   {latestGrade.strengths.length > 0 && (
                     <div className="rounded border border-emerald-200/80 bg-emerald-50/40 p-2.5">
                       <div className="font-semibold text-emerald-900 mb-1">答对/亮点</div>
-                      <ul className="list-disc pl-4 space-y-0.5 text-emerald-900/90">
+                      <ul className="list-disc pl-4 space-y-1 text-emerald-900/90">
                         {latestGrade.strengths.map((s, idx) => (
-                          <li key={idx}>{s}</li>
+                          <li key={idx}>
+                            <MarkdownMath content={s} inline className="text-emerald-900/90" />
+                          </li>
                         ))}
                       </ul>
                     </div>
@@ -425,9 +434,11 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                   {latestGrade.weaknesses.length > 0 && (
                     <div className="rounded border border-rose-200/80 bg-rose-50/40 p-2.5">
                       <div className="font-semibold text-rose-900 mb-1">漏洞/待补强</div>
-                      <ul className="list-disc pl-4 space-y-0.5 text-rose-900/90">
+                      <ul className="list-disc pl-4 space-y-1 text-rose-900/90">
                         {latestGrade.weaknesses.map((w, idx) => (
-                          <li key={idx}>{w}</li>
+                          <li key={idx}>
+                            <MarkdownMath content={w} inline className="text-rose-900/90" />
+                          </li>
                         ))}
                       </ul>
                     </div>
@@ -439,6 +450,13 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
                 <div className="rounded border border-slate-200 bg-white p-2.5 text-xs">
                   <div className="font-semibold text-slate-800 mb-1">AI 提炼满分路径</div>
                   <MarkdownMath content={latestGrade.idealAnswerSummary} compact />
+                </div>
+              )}
+
+              {latestGrade.suggestedNextStep && (
+                <div className="text-xs leading-relaxed text-slate-600">
+                  <span className="font-semibold text-slate-800">下一步巩固：</span>
+                  <MarkdownMath content={latestGrade.suggestedNextStep} inline className="text-slate-600" />
                 </div>
               )}
             </div>
@@ -457,7 +475,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
             <ul className="space-y-1 text-xs text-slate-600 list-disc pl-4">
               {exercise.rubricPoints.map((pt, i) => (
                 <li key={i}>
-                  <MarkdownMath content={pt} compact className="inline" />
+                  <MarkdownMath content={pt} inline className="text-slate-600" />
                 </li>
               ))}
             </ul>

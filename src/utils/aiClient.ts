@@ -1,12 +1,21 @@
 import type {
   AIConfig,
+  AIConnectionMode,
   AIGradeResult,
   AIMessage,
   AIModelOption,
   AIProviderPreset,
   AIStyleId,
+  ImageAttachment,
   ThinkingEffort,
 } from '../types/learning';
+import { parseDataUrl } from './imageInput';
+
+export interface ChatMessageInput {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+  images?: ImageAttachment[];
+}
 
 export interface ProviderPresetMeta {
   id: AIProviderPreset;
@@ -101,7 +110,36 @@ export const DEFAULT_AI_CONFIG: AIConfig = {
   temperature: 0.4,
   thinkingEffort: 'default',
   showThinkingByDefault: false,
+  connectionMode: 'direct-first',
 };
+
+export interface ConnectionModeMeta {
+  id: AIConnectionMode;
+  label: string;
+  shortLabel: string;
+  desc: string;
+}
+
+export const AI_CONNECTION_MODES: ConnectionModeMeta[] = [
+  {
+    id: 'direct-first',
+    label: '本地直连优先（推荐）',
+    shortLabel: '直连优先',
+    desc: '默认从浏览器直接发起请求；仅当远程公网 API 缺少 CORS 跨域头时，自动走同源转发兼容。',
+  },
+  {
+    id: 'direct-only',
+    label: '仅浏览器直连',
+    shortLabel: '仅直连',
+    desc: '严格 100% 由浏览器直连（适合本机 Ollama/LM Studio 或已开启 CORS 的接口）。',
+  },
+  {
+    id: 'proxy',
+    label: '同源跨域转发',
+    shortLabel: '同源转发',
+    desc: '直接经由当前应用同源 /api/ai-proxy 转发公网 API（解决 curl 能通但浏览器 CORS/HTTP 拦截的问题）。',
+  },
+];
 
 export interface ThinkingEffortMeta {
   id: ThinkingEffort;
@@ -219,45 +257,153 @@ export function parseThinkingContent(
   };
 }
 
+const OFFICIAL_KEY_REQUIRED_HOSTS = new Set([
+  'api.openai.com',
+  'api.deepseek.com',
+  'api.siliconflow.cn',
+  'generativelanguage.googleapis.com',
+]);
+
+/**
+ * Normalize user-entered Base URLs so inputs like "localhost:11434", "127.0.0.1:8000/v1",
+ * or "api.example.com/v1/" become valid normalized URLs without trailing slashes.
+ */
+export function normalizeBaseUrl(rawBaseUrl: string): string {
+  const trimmed = rawBaseUrl.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed.replace(/\/+$/, '');
+  }
+  const lower = trimmed.toLowerCase();
+  const looksLocal =
+    lower.startsWith('localhost') ||
+    lower.startsWith('127.') ||
+    lower.startsWith('0.0.0.0') ||
+    lower.startsWith('[::1]') ||
+    lower.startsWith('10.') ||
+    lower.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(lower);
+  const scheme = looksLocal ? 'http://' : 'https://';
+  return `${scheme}${trimmed}`.replace(/\/+$/, '');
+}
+
+/**
+ * Browser-safe check for loopback / private LAN endpoints that can only be reached
+ * directly from the user's own browser (never from a remote cloud server).
+ */
+export function isLocalOrPrivateUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(normalizeBaseUrl(rawUrl));
+    const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.internal')
+    ) {
+      return true;
+    }
+    if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host)) {
+      return true;
+    }
+    if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Check whether user has configured a usable client-side endpoint.
+ * Never blocks custom/local/relay URLs that intentionally omit an API key.
  */
 export function isAIConfigReady(config: AIConfig): boolean {
-  if (!config.baseUrl.trim() || !config.model.trim()) return false;
-  const presetMeta = AI_PROVIDER_PRESETS.find((p) => p.id === config.preset);
-  if (presetMeta && presetMeta.requiresKey && !config.apiKey.trim()) {
+  const normalized = normalizeBaseUrl(config.baseUrl);
+  if (!normalized || !config.model.trim()) return false;
+  try {
+    const host = new URL(normalized).hostname.toLowerCase();
+    if (OFFICIAL_KEY_REQUIRED_HOSTS.has(host) && !config.apiKey.trim()) {
+      return false;
+    }
+  } catch {
     return false;
   }
   return true;
 }
 
 /**
- * Build OpenAI-compatible chat/completions URL cleanly without duplicate slashes.
+ * Build OpenAI-compatible chat/completions URL cleanly.
+ * - Bare origins like "http://localhost:11434" or "https://relay.example.com" -> ".../v1/chat/completions"
+ * - Versioned prefixes like ".../v1", ".../api/v3", ".../v1beta/openai" -> ".../chat/completions"
+ * - Full endpoints ending in "/chat/completions" or "/api/chat" are preserved as-is.
  */
 export function buildOpenAIChatUrl(baseUrl: string): string {
-  const cleaned = baseUrl.trim().replace(/\/+$/, '');
-  if (cleaned.endsWith('/chat/completions')) return cleaned;
-  return `${cleaned}/chat/completions`;
+  const cleaned = normalizeBaseUrl(baseUrl);
+  if (!cleaned) return '';
+  if (/\/(?:chat\/completions|api\/chat|responses)$/i.test(cleaned)) {
+    return cleaned;
+  }
+  const withoutModels = cleaned.replace(/\/models$/i, '');
+  try {
+    const parsed = new URL(withoutModels);
+    const pathname = parsed.pathname.replace(/\/+$/, '');
+    if (!pathname) {
+      return `${parsed.origin}/v1/chat/completions`;
+    }
+    return `${parsed.origin}${pathname}/chat/completions`;
+  } catch {
+    return `${withoutModels}/chat/completions`;
+  }
+}
+
+/**
+ * Alternate OpenAI chat URL used as automatic fallback when the primary path returns HTTP 404.
+ */
+export function buildAlternateOpenAIChatUrl(primaryUrl: string): string | null {
+  if (/\/v1\/chat\/completions$/i.test(primaryUrl)) {
+    return primaryUrl.replace(/\/v1\/chat\/completions$/i, '/chat/completions');
+  }
+  if (/\/chat\/completions$/i.test(primaryUrl) && !/\/v\d[^/]*\/chat\/completions$/i.test(primaryUrl)) {
+    return primaryUrl.replace(/\/chat\/completions$/i, '/v1/chat/completions');
+  }
+  return null;
 }
 
 /**
  * Build OpenAI-compatible /models URL from a Base URL (or full chat/completions URL).
  */
 export function buildOpenAIModelsUrl(baseUrl: string): string {
-  const cleaned = baseUrl.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
-  if (cleaned.endsWith('/models')) return cleaned;
-  return `${cleaned}/models`;
+  const cleaned = normalizeBaseUrl(baseUrl)
+    .replace(/\/chat\/completions$/i, '')
+    .replace(/\/api\/chat$/i, '')
+    .replace(/\/responses$/i, '');
+  if (!cleaned) return '';
+  if (/\/models$/i.test(cleaned)) return cleaned;
+  try {
+    const parsed = new URL(cleaned);
+    const pathname = parsed.pathname.replace(/\/+$/, '');
+    if (!pathname) {
+      return `${parsed.origin}/v1/models`;
+    }
+    return `${parsed.origin}${pathname}/models`;
+  } catch {
+    return `${cleaned}/models`;
+  }
 }
 
 /**
  * Build Ollama native /api/tags URL as fallback when /v1/models is unavailable.
  */
 export function buildOllamaTagsUrl(baseUrl: string): string {
-  const cleaned = baseUrl
-    .trim()
-    .replace(/\/+$/, '')
-    .replace(/\/chat\/completions$/, '')
-    .replace(/\/v1$/, '');
+  const cleaned = normalizeBaseUrl(baseUrl)
+    .replace(/\/chat\/completions$/i, '')
+    .replace(/\/api\/chat$/i, '')
+    .replace(/\/models$/i, '')
+    .replace(/\/v1$/i, '');
   return `${cleaned}/api/tags`;
 }
 
@@ -265,19 +411,137 @@ export function buildOllamaTagsUrl(baseUrl: string): string {
  * Build Gemini native REST SSE streaming URL.
  */
 export function buildGeminiStreamUrl(baseUrl: string, model: string, apiKey: string): string {
-  const cleaned = baseUrl.trim().replace(/\/+$/, '');
-  const safeModel = encodeURIComponent(model.trim());
+  const cleaned = normalizeBaseUrl(baseUrl);
+  const safeModel = encodeURIComponent(model.trim().replace(/^models\//, ''));
   const safeKey = encodeURIComponent(apiKey.trim());
-  return `${cleaned}/models/${safeModel}:streamGenerateContent?alt=sse&key=${safeKey}`;
+  const base = `${cleaned}/models/${safeModel}:streamGenerateContent?alt=sse`;
+  return safeKey ? `${base}&key=${safeKey}` : base;
 }
 
 /**
  * Build Gemini native REST models list URL.
  */
 export function buildGeminiModelsUrl(baseUrl: string, apiKey: string): string {
-  const cleaned = baseUrl.trim().replace(/\/+$/, '');
+  const cleaned = normalizeBaseUrl(baseUrl);
   const safeKey = encodeURIComponent(apiKey.trim());
-  return `${cleaned}/models?key=${safeKey}`;
+  return safeKey ? `${cleaned}/models?key=${safeKey}` : `${cleaned}/models`;
+}
+
+/**
+ * Format actionable Chinese diagnostics when browser fetch fails for a curl-working API.
+ */
+export function formatNetworkFailureMessage(targetUrl: string, mode: AIConnectionMode, rawError: unknown): string {
+  const isAbort = rawError instanceof DOMException && rawError.name === 'AbortError';
+  if (isAbort) {
+    return `请求超时或已取消（目标地址：${targetUrl}）。`;
+  }
+
+  const localTarget = isLocalOrPrivateUrl(targetUrl);
+  const isHttpsPage = typeof window !== 'undefined' && window.location?.protocol === 'https:';
+  const isHttpTarget = /^http:\/\//i.test(targetUrl);
+
+  if (localTarget) {
+    if (isHttpsPage && isHttpTarget && !/\/\/(?:localhost|127\.0\.0\.1|\[::1\])/i.test(targetUrl)) {
+      return `浏览器拦截了混合内容请求（当前页面为 HTTPS，无法直接访问局域网 HTTP 地址 ${targetUrl}）。请改用 localhost/127.0.0.1 端口转发，或为内网接口启用 HTTPS。`;
+    }
+    return `浏览器直连本机接口失败（${targetUrl}）。本地 curl 能通但浏览器不通通常是 CORS 或 Chrome 本地网络访问（PNA）被拦截：Ollama 请设 OLLAMA_ORIGINS="*" 重启；LM Studio 请在 Server 中开启 CORS；vLLM 请加 --allowed-origins "*"，或检查 Chrome 地址栏是否拦截了本地网络权限。`;
+  }
+
+  if (mode === 'direct-only') {
+    return `浏览器直连被拦截（${targetUrl}），大概率是该接口未返回 CORS 跨域头（curl 不检查 CORS）。请将下方「请求通道」切换为「直连优先」或「同源转发」后重试。`;
+  }
+
+  const msg = rawError instanceof Error ? rawError.message : String(rawError);
+  return `无法访问接口 ${targetUrl}：${msg}`;
+}
+
+export type ResolvedTransport = 'direct' | 'proxy';
+
+async function fetchViaSameOriginProxy(
+  targetUrl: string,
+  method: 'GET' | 'POST',
+  headers: Record<string, string>,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<Response> {
+  return fetch('/api/ai-proxy', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'infosci-workbench',
+    },
+    signal,
+    body: JSON.stringify({
+      url: targetUrl,
+      method,
+      headers,
+      body,
+    }),
+  });
+}
+
+/**
+ * Local-first fetch transport:
+ * - Always tries browser-direct fetch first in 'direct-first' mode.
+ * - Falls back to same-origin /api/ai-proxy ONLY when a public non-local API is blocked by browser CORS/Mixed Content.
+ * - Never sends local/private URLs to the server proxy (because only the user's browser can reach localhost).
+ */
+async function fetchWithTransport(
+  targetUrl: string,
+  options: {
+    method: 'GET' | 'POST';
+    headers?: Record<string, string>;
+    body?: unknown;
+    signal?: AbortSignal;
+    connectionMode?: AIConnectionMode;
+  },
+): Promise<{ response: Response; transport: ResolvedTransport }> {
+  const mode: AIConnectionMode = options.connectionMode ?? 'direct-first';
+  const headers = options.headers ?? {};
+  const canUseProxy = typeof window !== 'undefined' && !isLocalOrPrivateUrl(targetUrl);
+
+  if (mode === 'proxy' && canUseProxy) {
+    const response = await fetchViaSameOriginProxy(
+      targetUrl,
+      options.method,
+      headers,
+      options.body,
+      options.signal,
+    );
+    return { response, transport: 'proxy' };
+  }
+
+  try {
+    const response = await fetch(targetUrl, {
+      method: options.method,
+      headers,
+      signal: options.signal,
+      body:
+        options.method === 'POST' && options.body !== undefined
+          ? typeof options.body === 'string'
+            ? options.body
+            : JSON.stringify(options.body)
+          : undefined,
+    });
+    return { response, transport: 'direct' };
+  } catch (directErr) {
+    const isAbort = directErr instanceof DOMException && directErr.name === 'AbortError';
+    if (!isAbort && mode === 'direct-first' && canUseProxy) {
+      try {
+        const proxyResponse = await fetchViaSameOriginProxy(
+          targetUrl,
+          options.method,
+          headers,
+          options.body,
+          options.signal,
+        );
+        return { response: proxyResponse, transport: 'proxy' };
+      } catch (proxyErr) {
+        throw new Error(formatNetworkFailureMessage(targetUrl, mode, proxyErr));
+      }
+    }
+    throw new Error(formatNetworkFailureMessage(targetUrl, mode, directErr));
+  }
 }
 
 /**
@@ -326,6 +590,19 @@ export function parseModelsResponse(
     }
   }
 
+  // Some relays return a raw top-level array of model objects
+  if (results.length === 0 && Array.isArray(payload)) {
+    for (const item of payload) {
+      if (typeof item === 'string') {
+        pushModel(item);
+      } else if (item && typeof item === 'object') {
+        const m = item as Record<string, unknown>;
+        const id = typeof m.id === 'string' ? m.id : typeof m.name === 'string' ? m.name : '';
+        pushModel(id);
+      }
+    }
+  }
+
   // Ollama native /api/tags: { models: [{ name, model }] }
   if (results.length === 0 && Array.isArray(obj.models)) {
     for (const item of obj.models) {
@@ -340,12 +617,18 @@ export function parseModelsResponse(
 }
 
 /**
- * Browser-direct model discovery for OpenAI-compatible, Ollama, LM Studio, DeepSeek, and Gemini endpoints.
+ * Browser-direct (with optional CORS-safe same-origin fallback) model discovery.
  */
 export async function fetchAvailableModels(
-  config: Pick<AIConfig, 'preset' | 'protocol' | 'baseUrl' | 'apiKey'>,
-): Promise<{ ok: boolean; models: AIModelOption[]; sourceUrl: string; message: string }> {
-  const baseUrl = config.baseUrl.trim();
+  config: Pick<AIConfig, 'preset' | 'protocol' | 'baseUrl' | 'apiKey' | 'connectionMode'>,
+): Promise<{
+  ok: boolean;
+  models: AIModelOption[];
+  sourceUrl: string;
+  transport?: ResolvedTransport;
+  message: string;
+}> {
+  const baseUrl = normalizeBaseUrl(config.baseUrl);
   if (!baseUrl) {
     return { ok: false, models: [], sourceUrl: '', message: '请先填写 Base URL 接口地址。' };
   }
@@ -360,30 +643,39 @@ export async function fetchAvailableModels(
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10_000);
+  const timeout = setTimeout(() => controller.abort(), 12_000);
+  const mode = config.connectionMode ?? 'direct-first';
 
   try {
     if (config.protocol === 'gemini') {
       const url = buildGeminiModelsUrl(baseUrl, config.apiKey);
-      const res = await fetch(url, { method: 'GET', signal: controller.signal });
+      const { response: res, transport } = await fetchWithTransport(url, {
+        method: 'GET',
+        headers: config.apiKey.trim() ? { 'x-goog-api-key': config.apiKey.trim() } : {},
+        signal: controller.signal,
+        connectionMode: mode,
+      });
       if (!res.ok) {
         const text = await res.text().catch(() => '');
         return {
           ok: false,
           models: [],
           sourceUrl: url,
+          transport,
           message: `Gemini 模型接口返回 ${res.status}：${text.slice(0, 160) || res.statusText}`,
         };
       }
       const json = await res.json();
       const models = parseModelsResponse('gemini', json);
+      const viaLabel = transport === 'proxy' ? '（通过同源跨域转发）' : '（浏览器本地直连）';
       return {
         ok: models.length > 0,
         models,
         sourceUrl: url,
+        transport,
         message:
           models.length > 0
-            ? `已获取 ${models.length} 个可用 Gemini 模型，可直接下拉选择。`
+            ? `已获取 ${models.length} 个可用 Gemini 模型${viaLabel}，可直接下拉选择。`
             : '接口连通，但未返回支持文本生成的模型，可手动输入模型 ID。',
       };
     }
@@ -394,37 +686,63 @@ export async function fetchAvailableModels(
     }
 
     const primaryUrl = buildOpenAIModelsUrl(baseUrl);
-    try {
-      const res = await fetch(primaryUrl, { method: 'GET', headers, signal: controller.signal });
-      if (res.ok) {
-        const json = await res.json();
-        const models = parseModelsResponse('openai', json);
-        if (models.length > 0) {
+    const candidateUrls = [primaryUrl];
+    if (/\/v1\/models$/i.test(primaryUrl)) {
+      candidateUrls.push(primaryUrl.replace(/\/v1\/models$/i, '/models'));
+    } else if (/\/models$/i.test(primaryUrl)) {
+      candidateUrls.push(primaryUrl.replace(/\/models$/i, '/v1/models'));
+    }
+
+    let lastError: string | null = null;
+    for (const candidateUrl of candidateUrls) {
+      try {
+        const { response: res, transport } = await fetchWithTransport(candidateUrl, {
+          method: 'GET',
+          headers,
+          signal: controller.signal,
+          connectionMode: mode,
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const models = parseModelsResponse('openai', json);
+          if (models.length > 0) {
+            const viaLabel = transport === 'proxy' ? '（通过同源跨域转发）' : '（浏览器本地直连）';
+            return {
+              ok: true,
+              models,
+              sourceUrl: candidateUrl,
+              transport,
+              message: `已获取 ${models.length} 个可用模型${viaLabel}，可直接选择。`,
+            };
+          }
+        } else if (res.status === 401 || res.status === 403) {
           return {
-            ok: true,
-            models,
-            sourceUrl: primaryUrl,
-            message: `已获取 ${models.length} 个可用模型，可直接选择或搜索。`,
+            ok: false,
+            models: [],
+            sourceUrl: candidateUrl,
+            transport,
+            message: `鉴权失败（HTTP ${res.status}），请检查 API Key 是否正确填写。`,
           };
+        } else if (res.status !== 404) {
+          const text = await res.text().catch(() => '');
+          lastError = `HTTP ${res.status}（${candidateUrl}）：${text.slice(0, 140) || res.statusText}`;
         }
-      } else if (res.status === 401 || res.status === 403) {
-        return {
-          ok: false,
-          models: [],
-          sourceUrl: primaryUrl,
-          message: `鉴权失败（HTTP ${res.status}），请检查 API Key 是否正确填写。`,
-        };
-      }
-    } catch {
-      // If Ollama endpoint, try native /api/tags fallback below
-      if (config.preset !== 'ollama' && !baseUrl.includes('11434')) {
-        throw new Error('无法连接到 /models 接口（可能是服务未启动、地址错误或跨域 CORS 受限）。');
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
+        // If first URL failed with a network/CORS error (not 404), don't waste time retrying alternate path unless Ollama
+        if (config.preset !== 'ollama' && !baseUrl.includes('11434')) {
+          break;
+        }
       }
     }
 
     if (config.preset === 'ollama' || baseUrl.includes('11434')) {
       const ollamaUrl = buildOllamaTagsUrl(baseUrl);
-      const res = await fetch(ollamaUrl, { method: 'GET', signal: controller.signal });
+      const { response: res, transport } = await fetchWithTransport(ollamaUrl, {
+        method: 'GET',
+        signal: controller.signal,
+        connectionMode: mode,
+      });
       if (res.ok) {
         const json = await res.json();
         const models = parseModelsResponse('openai', json);
@@ -432,6 +750,7 @@ export async function fetchAvailableModels(
           ok: models.length > 0,
           models,
           sourceUrl: ollamaUrl,
+          transport,
           message:
             models.length > 0
               ? `已从本机 Ollama 获取 ${models.length} 个已拉取模型。`
@@ -444,24 +763,16 @@ export async function fetchAvailableModels(
       ok: false,
       models: [],
       sourceUrl: primaryUrl,
-      message: '未能从该接口读取到模型列表（部分中转站会关闭 /models 端点），你仍可直接手动填写模型名称。',
+      message:
+        lastError ??
+        '未能从该接口读取到模型列表（部分中转站会关闭 /models 端点），你仍可直接手动填写模型名称。',
     };
   } catch (err) {
-    const isAbort = err instanceof DOMException && err.name === 'AbortError';
-    const baseMsg = isAbort
-      ? '获取模型超时（10 秒无响应），请检查本地服务或网络连通性。'
-      : err instanceof Error
-        ? err.message
-        : String(err);
-    const corsTip =
-      config.preset === 'ollama' || config.preset === 'lmstudio'
-        ? ' 若为本机模型，请确认已开启 CORS（如 OLLAMA_ORIGINS="*"）。'
-        : '';
     return {
       ok: false,
       models: [],
       sourceUrl: baseUrl,
-      message: `${baseMsg}${corsTip}`,
+      message: err instanceof Error ? err.message : String(err),
     };
   } finally {
     clearTimeout(timeout);
@@ -469,19 +780,44 @@ export async function fetchAvailableModels(
 }
 
 /**
- * Pure OpenAI-compatible payload builder wiring thinkingEffort cleanly.
+ * Pure OpenAI-compatible payload builder wiring thinkingEffort, temperature, stream flags,
+ * and multimodal Vision image_url content blocks cleanly.
  */
 export function buildOpenAIRequestBody(
   config: AIConfig,
-  messages: { role: 'system' | 'user' | 'assistant'; content: string }[],
+  messages: ChatMessageInput[],
   includeReasoningEffort: boolean = true,
+  options?: { includeTemperature?: boolean; stream?: boolean },
 ): Record<string, unknown> {
+  const includeTemperature = options?.includeTemperature ?? true;
+  const stream = options?.stream ?? true;
+
+  const formattedMessages = messages.map((msg) => {
+    if (msg.images && msg.images.length > 0) {
+      const parts: Record<string, unknown>[] = [];
+      if (msg.content.trim()) {
+        parts.push({ type: 'text', text: msg.content });
+      }
+      for (const img of msg.images) {
+        parts.push({
+          type: 'image_url',
+          image_url: { url: img.dataUrl },
+        });
+      }
+      return { role: msg.role, content: parts };
+    }
+    return { role: msg.role, content: msg.content };
+  });
+
   const body: Record<string, unknown> = {
     model: config.model.trim(),
-    messages,
-    temperature: config.temperature,
-    stream: true,
+    messages: formattedMessages,
+    stream,
   };
+
+  if (includeTemperature) {
+    body.temperature = config.temperature;
+  }
 
   if (includeReasoningEffort && config.thinkingEffort && config.thinkingEffort !== 'default') {
     if (config.thinkingEffort === 'off') {
@@ -495,19 +831,41 @@ export function buildOpenAIRequestBody(
 }
 
 /**
- * Pure Gemini REST payload builder wiring thinkingEffort into generationConfig.thinkingConfig.
+ * Pure Gemini REST payload builder wiring thinkingEffort and multimodal inlineData image parts.
  */
 export function buildGeminiRequestBody(
   config: AIConfig,
-  messages: { role: 'system' | 'user' | 'assistant'; content: string }[],
+  messages: ChatMessageInput[],
 ): Record<string, unknown> {
   const systemMsg = messages.find((m) => m.role === 'system')?.content;
   const contents = messages
     .filter((m) => m.role !== 'system')
-    .map((m) => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    }));
+    .map((m) => {
+      const parts: Record<string, unknown>[] = [];
+      if (m.content.trim()) {
+        parts.push({ text: m.content });
+      }
+      if (m.images && m.images.length > 0) {
+        for (const img of m.images) {
+          const parsed = parseDataUrl(img.dataUrl);
+          if (parsed) {
+            parts.push({
+              inlineData: {
+                mimeType: parsed.mimeType,
+                data: parsed.base64,
+              },
+            });
+          }
+        }
+      }
+      if (parts.length === 0) {
+        parts.push({ text: '' });
+      }
+      return {
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts,
+      };
+    });
 
   const generationConfig: Record<string, unknown> = {
     temperature: config.temperature,
@@ -537,22 +895,158 @@ export function buildGeminiRequestBody(
   return body;
 }
 
+function extractTextField(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part === 'object') {
+          const obj = part as Record<string, unknown>;
+          if (typeof obj.text === 'string') return obj.text;
+          if (typeof obj.content === 'string') return obj.content;
+        }
+        return '';
+      })
+      .join('');
+  }
+  return '';
+}
+
+/**
+ * Pure extractor for OpenAI / Ollama / Relay non-streaming JSON payloads (including HTTP 200 error objects).
+ */
+export function extractOpenAINonStreamResult(payload: unknown): {
+  content: string;
+  thinking: string;
+  errorMessage?: string;
+} {
+  if (!payload || typeof payload !== 'object') {
+    return { content: '', thinking: '' };
+  }
+  const obj = payload as Record<string, unknown>;
+
+  if (obj.error) {
+    const errObj = obj.error as Record<string, unknown> | string;
+    const msg =
+      typeof errObj === 'string'
+        ? errObj
+        : typeof errObj?.message === 'string'
+          ? errObj.message
+          : JSON.stringify(errObj).slice(0, 220);
+    return { content: '', thinking: '', errorMessage: msg };
+  }
+
+  // Standard OpenAI Chat Completions: { choices: [{ message: { content, reasoning_content } }] }
+  const choices = Array.isArray(obj.choices) ? obj.choices : [];
+  if (choices.length > 0 && choices[0] && typeof choices[0] === 'object') {
+    const choice = choices[0] as Record<string, unknown>;
+    const msg = (choice.message ?? choice.delta ?? choice) as Record<string, unknown>;
+    const rawContent = extractTextField(msg.content) || extractTextField(choice.text);
+    const externalReasoning =
+      extractTextField(msg.reasoning_content) ||
+      extractTextField(msg.reasoning) ||
+      extractTextField(msg.thinking);
+    const parsed = parseThinkingContent(rawContent, externalReasoning);
+    return { content: parsed.content, thinking: parsed.thinking };
+  }
+
+  // Ollama native /api/chat JSON: { message: { content, thinking } }
+  if (obj.message && typeof obj.message === 'object') {
+    const msg = obj.message as Record<string, unknown>;
+    const parsed = parseThinkingContent(
+      extractTextField(msg.content),
+      extractTextField(msg.thinking) || extractTextField(msg.reasoning_content),
+    );
+    return { content: parsed.content, thinking: parsed.thinking };
+  }
+
+  // OpenAI Responses API: { output_text }
+  if (typeof obj.output_text === 'string') {
+    const parsed = parseThinkingContent(obj.output_text, '');
+    return { content: parsed.content, thinking: parsed.thinking };
+  }
+
+  return { content: '', thinking: '' };
+}
+
+/**
+ * Pure parser for a full raw response body (SSE, NDJSON, or plain JSON even without application/json header).
+ */
+export function parseOpenAIRawBody(rawText: string): {
+  content: string;
+  thinking: string;
+  errorMessage?: string;
+} {
+  const trimmed = rawText.trim();
+  if (!trimmed) return { content: '', thinking: '' };
+
+  if (trimmed.startsWith('{') && !trimmed.includes('\ndata:')) {
+    try {
+      const json = JSON.parse(trimmed);
+      return extractOpenAINonStreamResult(json);
+    } catch {
+      // Might be NDJSON — fall through to line parser
+    }
+  }
+
+  let rawContent = '';
+  let externalReasoning = '';
+  const lines = trimmed.split(/\r?\n/);
+
+  for (const line of lines) {
+    const clean = line.trim();
+    if (!clean) continue;
+    const payloadStr = clean.startsWith('data:') ? clean.slice(5).trim() : clean;
+    if (!payloadStr || payloadStr === '[DONE]') continue;
+    if (!payloadStr.startsWith('{')) continue;
+
+    try {
+      const chunk = JSON.parse(payloadStr) as Record<string, unknown>;
+      if (chunk.error) {
+        const extracted = extractOpenAINonStreamResult(chunk);
+        if (extracted.errorMessage) return extracted;
+      }
+      const choices = Array.isArray(chunk.choices) ? chunk.choices : [];
+      if (choices.length > 0 && choices[0] && typeof choices[0] === 'object') {
+        const choice = choices[0] as Record<string, unknown>;
+        const delta = (choice.delta ?? choice.message) as Record<string, unknown> | undefined;
+        if (delta) {
+          externalReasoning +=
+            extractTextField(delta.reasoning_content) ||
+            extractTextField(delta.reasoning) ||
+            extractTextField(delta.thinking);
+          rawContent += extractTextField(delta.content);
+        }
+      } else if (chunk.message && typeof chunk.message === 'object') {
+        const msg = chunk.message as Record<string, unknown>;
+        externalReasoning += extractTextField(msg.thinking) || extractTextField(msg.reasoning_content);
+        rawContent += extractTextField(msg.content);
+      }
+    } catch {
+      // Ignore partial / non-JSON lines
+    }
+  }
+
+  const parsed = parseThinkingContent(rawContent, externalReasoning);
+  return { content: parsed.content, thinking: parsed.thinking };
+}
+
 export interface StreamCallbacks {
   onUpdate: (partial: { content: string; thinking: string; isInsideThink: boolean }) => void;
   signal?: AbortSignal;
 }
 
 /**
- * Direct browser-to-endpoint streaming AI call.
- * NEVER sends traffic to any cloud proxy — requests originate strictly from the user's browser.
+ * Local-first streaming AI call (with automatic same-origin CORS fallback for public APIs when enabled).
  */
 export async function streamAIChat(
   config: AIConfig,
-  messages: { role: 'system' | 'user' | 'assistant'; content: string }[],
+  messages: ChatMessageInput[],
   callbacks: StreamCallbacks,
-): Promise<{ content: string; thinking: string }> {
+): Promise<{ content: string; thinking: string; transport?: ResolvedTransport; resolvedUrl?: string }> {
   if (!isAIConfigReady(config)) {
-    throw new Error('请先在右上角「AI 接口配置」中填写模型地址或 API Key。');
+    throw new Error('请先在右上角「AI 接口配置」中填写模型地址、模型名称（官方云端接口还需填写 API Key）。');
   }
 
   if (config.protocol === 'gemini') {
@@ -561,12 +1055,122 @@ export async function streamAIChat(
   return streamOpenAIDirect(config, messages, callbacks);
 }
 
-async function streamOpenAIDirect(
-  config: AIConfig,
-  messages: { role: 'system' | 'user' | 'assistant'; content: string }[],
+async function consumeOpenAIResponse(
+  response: Response,
   callbacks: StreamCallbacks,
 ): Promise<{ content: string; thinking: string }> {
-  const url = buildOpenAIChatUrl(config.baseUrl);
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+
+  // Fast path for non-streaming JSON responses
+  if (contentType.includes('application/json') || !response.body) {
+    const rawText = await response.text();
+    const extracted = parseOpenAIRawBody(rawText);
+    if (extracted.errorMessage) {
+      throw new Error(`接口返回错误：${extracted.errorMessage}`);
+    }
+    callbacks.onUpdate({ content: extracted.content, thinking: extracted.thinking, isInsideThink: false });
+    return { content: extracted.content, thinking: extracted.thinking };
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let fullRawText = '';
+  let rawContent = '';
+  let externalReasoning = '';
+  let sawStructuredStreamEvent = false;
+
+  const processLine = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    const isSse = trimmed.startsWith('data:');
+    const dataStr = isSse ? trimmed.slice(5).trim() : trimmed;
+    if (!dataStr || dataStr === '[DONE]' || !dataStr.startsWith('{')) return;
+
+    try {
+      const parsedChunk = JSON.parse(dataStr) as Record<string, unknown>;
+      if (parsedChunk.error) {
+        const errExtracted = extractOpenAINonStreamResult(parsedChunk);
+        if (errExtracted.errorMessage) {
+          throw new Error(`接口返回错误：${errExtracted.errorMessage}`);
+        }
+      }
+      const choices = Array.isArray(parsedChunk.choices) ? parsedChunk.choices : [];
+      if (choices.length > 0 && choices[0] && typeof choices[0] === 'object') {
+        const choice = choices[0] as Record<string, unknown>;
+        const delta = (choice.delta ?? choice.message) as Record<string, unknown> | undefined;
+        if (delta) {
+          sawStructuredStreamEvent = true;
+          const rPiece =
+            extractTextField(delta.reasoning_content) ||
+            extractTextField(delta.reasoning) ||
+            extractTextField(delta.thinking);
+          const cPiece = extractTextField(delta.content);
+          if (rPiece) externalReasoning += rPiece;
+          if (cPiece) rawContent += cPiece;
+          callbacks.onUpdate(parseThinkingContent(rawContent, externalReasoning));
+        }
+      } else if (parsedChunk.message && typeof parsedChunk.message === 'object') {
+        sawStructuredStreamEvent = true;
+        const msg = parsedChunk.message as Record<string, unknown>;
+        const rPiece = extractTextField(msg.thinking) || extractTextField(msg.reasoning_content);
+        const cPiece = extractTextField(msg.content);
+        if (rPiece) externalReasoning += rPiece;
+        if (cPiece) rawContent += cPiece;
+        callbacks.onUpdate(parseThinkingContent(rawContent, externalReasoning));
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('接口返回错误：')) {
+        throw err;
+      }
+      // Ignore incomplete JSON line
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const chunkText = decoder.decode(value, { stream: true });
+    fullRawText += chunkText;
+    buffer += chunkText;
+
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      processLine(line);
+    }
+  }
+
+  // Flush remaining decoded text & final unterminated line
+  const tail = decoder.decode();
+  if (tail) {
+    fullRawText += tail;
+    buffer += tail;
+  }
+  if (buffer.trim()) {
+    processLine(buffer);
+  }
+
+  if (!sawStructuredStreamEvent && fullRawText.trim()) {
+    const fallback = parseOpenAIRawBody(fullRawText);
+    if (fallback.errorMessage) {
+      throw new Error(`接口返回错误：${fallback.errorMessage}`);
+    }
+    callbacks.onUpdate({ content: fallback.content, thinking: fallback.thinking, isInsideThink: false });
+    return { content: fallback.content, thinking: fallback.thinking };
+  }
+
+  const finalParsed = parseThinkingContent(rawContent, externalReasoning);
+  callbacks.onUpdate({ ...finalParsed, isInsideThink: false });
+  return { content: finalParsed.content, thinking: finalParsed.thinking };
+}
+
+async function streamOpenAIDirect(
+  config: AIConfig,
+  messages: ChatMessageInput[],
+  callbacks: StreamCallbacks,
+): Promise<{ content: string; thinking: string; transport: ResolvedTransport; resolvedUrl: string }> {
+  let url = buildOpenAIChatUrl(config.baseUrl);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
@@ -574,119 +1178,91 @@ async function streamOpenAIDirect(
     headers.Authorization = `Bearer ${config.apiKey.trim()}`;
   }
 
-  let response = await fetch(url, {
-    method: 'POST',
-    headers,
-    signal: callbacks.signal,
-    body: JSON.stringify(buildOpenAIRequestBody(config, messages, true)),
-  });
+  let includeReasoning = Boolean(config.thinkingEffort && config.thinkingEffort !== 'default');
+  let includeTemperature = true;
+  let streamFlag = true;
+  let triedAlternateUrl = false;
+  let attempt = 0;
 
-  // Resilient fallback: if a strict OpenAI-compatible relay rejects `reasoning_effort` with HTTP 400, retry cleanly without it
-  if (
-    !response.ok &&
-    response.status === 400 &&
-    config.thinkingEffort &&
-    config.thinkingEffort !== 'default'
-  ) {
-    const firstErr = await response.text().catch(() => '');
-    if (/reasoning_effort|unknown|unrecognized|unsupported/i.test(firstErr)) {
-      response = await fetch(url, {
-        method: 'POST',
-        headers,
-        signal: callbacks.signal,
-        body: JSON.stringify(buildOpenAIRequestBody(config, messages, false)),
-      });
-    } else {
-      throw new Error(`接口返回 ${response.status}：${firstErr.slice(0, 220) || response.statusText}`);
+  while (attempt < 4) {
+    attempt += 1;
+    const payload = buildOpenAIRequestBody(config, messages, includeReasoning, {
+      includeTemperature,
+      stream: streamFlag,
+    });
+
+    const { response, transport } = await fetchWithTransport(url, {
+      method: 'POST',
+      headers,
+      body: payload,
+      signal: callbacks.signal,
+      connectionMode: config.connectionMode,
+    });
+
+    if (response.ok) {
+      const parsed = await consumeOpenAIResponse(response, callbacks);
+      // If streaming returned completely empty output (e.g. relay stripped SSE), retry once non-streaming
+      if (!parsed.content && !parsed.thinking && streamFlag) {
+        streamFlag = false;
+        continue;
+      }
+      return { ...parsed, transport, resolvedUrl: url };
     }
-  }
 
-  if (!response.ok) {
     const errText = await response.text().catch(() => '');
-    throw new Error(`接口返回 ${response.status}：${errText.slice(0, 220) || response.statusText}`);
-  }
 
-  // Fallback if endpoint returned non-streaming JSON
-  const contentType = response.headers.get('content-type') || '';
-  if (!contentType.includes('text/event-stream') && !response.body) {
-    const json = await response.json();
-    const msg = json?.choices?.[0]?.message;
-    const parsed = parseThinkingContent(
-      msg?.content ?? '',
-      msg?.reasoning_content ?? msg?.reasoning ?? '',
-    );
-    callbacks.onUpdate(parsed);
-    return { content: parsed.content, thinking: parsed.thinking };
-  }
-
-  if (contentType.includes('application/json')) {
-    const json = await response.json();
-    const msg = json?.choices?.[0]?.message;
-    const parsed = parseThinkingContent(
-      msg?.content ?? '',
-      msg?.reasoning_content ?? msg?.reasoning ?? '',
-    );
-    callbacks.onUpdate(parsed);
-    return { content: parsed.content, thinking: parsed.thinking };
-  }
-
-  const reader = response.body!.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
-  let rawContent = '';
-  let externalReasoning = '';
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || !trimmed.startsWith('data:')) continue;
-      const dataStr = trimmed.slice(5).trim();
-      if (dataStr === '[DONE]') continue;
-
-      try {
-        const parsedChunk = JSON.parse(dataStr);
-        const delta = parsedChunk?.choices?.[0]?.delta;
-        if (!delta) continue;
-        if (typeof delta.reasoning_content === 'string') {
-          externalReasoning += delta.reasoning_content;
-        } else if (typeof delta.reasoning === 'string') {
-          externalReasoning += delta.reasoning;
-        }
-        if (typeof delta.content === 'string') {
-          rawContent += delta.content;
-        }
-        callbacks.onUpdate(parseThinkingContent(rawContent, externalReasoning));
-      } catch {
-        // Ignore incomplete SSE lines
+    // Automatic 404 fallback between /v1/chat/completions and /chat/completions
+    if (response.status === 404 && !triedAlternateUrl) {
+      const altUrl = buildAlternateOpenAIChatUrl(url);
+      if (altUrl) {
+        triedAlternateUrl = true;
+        url = altUrl;
+        continue;
       }
     }
+
+    // Automatic HTTP 400 / 422 parameter downgrade for strict relays & reasoning models
+    if (response.status === 400 || response.status === 422) {
+      if (includeReasoning && /reasoning_effort|unknown|unrecognized|unsupported|extra_forbidden/i.test(errText)) {
+        includeReasoning = false;
+        continue;
+      }
+      if (includeTemperature && /temperature/i.test(errText)) {
+        includeTemperature = false;
+        continue;
+      }
+      if (streamFlag && /stream/i.test(errText)) {
+        streamFlag = false;
+        continue;
+      }
+    }
+
+    throw new Error(`接口返回 ${response.status}（${url}）：${errText.slice(0, 220) || response.statusText}`);
   }
 
-  const finalParsed = parseThinkingContent(rawContent, externalReasoning);
-  callbacks.onUpdate({ ...finalParsed, isInsideThink: false });
-  return { content: finalParsed.content, thinking: finalParsed.thinking };
+  throw new Error(`多次重试后仍无法从接口获取有效回复（${url}）。`);
 }
 
 async function streamGeminiDirect(
   config: AIConfig,
-  messages: { role: 'system' | 'user' | 'assistant'; content: string }[],
+  messages: ChatMessageInput[],
   callbacks: StreamCallbacks,
-): Promise<{ content: string; thinking: string }> {
+): Promise<{ content: string; thinking: string; transport: ResolvedTransport; resolvedUrl: string }> {
   const url = buildGeminiStreamUrl(config.baseUrl, config.model, config.apiKey);
   const body = buildGeminiRequestBody(config, messages);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (config.apiKey.trim()) {
+    headers['x-goog-api-key'] = config.apiKey.trim();
+  }
 
-  const response = await fetch(url, {
+  const { response, transport } = await fetchWithTransport(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     signal: callbacks.signal,
-    body: JSON.stringify(body),
+    body,
+    connectionMode: config.connectionMode,
   });
 
   if (!response.ok) {
@@ -694,52 +1270,86 @@ async function streamGeminiDirect(
     throw new Error(`Gemini 接口返回 ${response.status}：${errText.slice(0, 220) || response.statusText}`);
   }
 
-  const reader = response.body!.getReader();
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  if (contentType.includes('application/json') || !response.body) {
+    const json = await response.json();
+    const list = Array.isArray(json) ? json : [json];
+    let rawContent = '';
+    let externalReasoning = '';
+    for (const chunk of list) {
+      const parts = chunk?.candidates?.[0]?.content?.parts ?? [];
+      for (const part of parts) {
+        if (typeof part.text !== 'string') continue;
+        if (part.thought) externalReasoning += part.text;
+        else rawContent += part.text;
+      }
+    }
+    const finalParsed = parseThinkingContent(rawContent, externalReasoning);
+    callbacks.onUpdate({ ...finalParsed, isInsideThink: false });
+    return { content: finalParsed.content, thinking: finalParsed.thinking, transport, resolvedUrl: url };
+  }
+
+  const reader = response.body.getReader();
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
   let rawContent = '';
   let externalReasoning = '';
+
+  const processGeminiLine = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const dataStr = trimmed.slice(5).trim();
+    if (!dataStr || dataStr === '[DONE]') return;
+    try {
+      const chunk = JSON.parse(dataStr);
+      const parts = chunk?.candidates?.[0]?.content?.parts ?? [];
+      for (const part of parts) {
+        if (typeof part.text !== 'string') continue;
+        if (part.thought) {
+          externalReasoning += part.text;
+        } else {
+          rawContent += part.text;
+        }
+      }
+      callbacks.onUpdate(parseThinkingContent(rawContent, externalReasoning));
+    } catch {
+      // Ignore partial chunk
+    }
+  };
 
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
 
-    const lines = buffer.split('\n');
+    const lines = buffer.split(/\r?\n/);
     buffer = lines.pop() ?? '';
-
     for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith('data:')) continue;
-      const dataStr = trimmed.slice(5).trim();
-      if (!dataStr || dataStr === '[DONE]') continue;
-      try {
-        const chunk = JSON.parse(dataStr);
-        const parts = chunk?.candidates?.[0]?.content?.parts ?? [];
-        for (const part of parts) {
-          if (typeof part.text !== 'string') continue;
-          if (part.thought) {
-            externalReasoning += part.text;
-          } else {
-            rawContent += part.text;
-          }
-        }
-        callbacks.onUpdate(parseThinkingContent(rawContent, externalReasoning));
-      } catch {
-        // Ignore partial chunk
-      }
+      processGeminiLine(line);
     }
   }
 
+  const tail = decoder.decode();
+  if (tail) buffer += tail;
+  if (buffer.trim()) processGeminiLine(buffer);
+
   const finalParsed = parseThinkingContent(rawContent, externalReasoning);
   callbacks.onUpdate({ ...finalParsed, isInsideThink: false });
-  return { content: finalParsed.content, thinking: finalParsed.thinking };
+  return { content: finalParsed.content, thinking: finalParsed.thinking, transport, resolvedUrl: url };
 }
 
 /**
- * Test connectivity directly from user's browser.
+ * Test connectivity directly from user's browser (or via CORS-safe same-origin relay if configured).
  */
-export async function testAIConnection(config: AIConfig): Promise<{ ok: boolean; detail: string; latencyMs: number }> {
+export async function testAIConnection(
+  config: AIConfig,
+): Promise<{
+  ok: boolean;
+  detail: string;
+  latencyMs: number;
+  transport?: ResolvedTransport;
+  resolvedUrl?: string;
+}> {
   const start = Date.now();
   try {
     const res = await streamAIChat(
@@ -751,27 +1361,51 @@ export async function testAIConnection(config: AIConfig): Promise<{ ok: boolean;
       { onUpdate: () => {} },
     );
     const latencyMs = Date.now() - start;
+    const via = res.transport === 'proxy' ? '同源跨域转发成功' : '浏览器本地直连成功';
     return {
       ok: true,
-      detail: `本地直连成功（模型响应：“${res.content.slice(0, 24) || 'OK'}”）`,
+      detail: `${via}（模型响应：“${res.content.slice(0, 24) || 'OK'}”）`,
       latencyMs,
+      transport: res.transport,
+      resolvedUrl: res.resolvedUrl,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    const corsTip =
-      config.preset === 'ollama' || config.preset === 'lmstudio'
-        ? '（若为本地模型，请确认服务已启动并开启 CORS 跨域允许）'
-        : '';
     return {
       ok: false,
-      detail: `${msg}${corsTip}`,
+      detail: msg,
       latencyMs: Date.now() - start,
     };
   }
 }
 
+function restoreLatexControlEscapes(text: string): string {
+  // When an LLM writes single-backslash LaTeX inside JSON (e.g. "\frac", "\text", "\beta", "\right"),
+  // JSON.parse converts \f, \t, \b, \r into ASCII control chars; restore them before KaTeX rendering.
+  return text
+    .replace(/\f(?=[a-zA-Z])/g, '\\f')
+    .replace(/\t(?=(?:ext|imes|heta|au|o\b|op|ilde|riangle|an\b|anh\b))/g, '\\t')
+    .replace(/\x08(?=[a-zA-Z])/g, '\\b')
+    .replace(/\r(?=(?:ight|ho|m\b|angle|ceil|floor|vert|brace))/g, '\\r');
+}
+
+function parseLenientGradeJson(jsonSlice: string): Record<string, unknown> | null {
+  try {
+    return JSON.parse(jsonSlice) as Record<string, unknown>;
+  } catch {
+    // Repair unescaped single LaTeX backslashes like "\log", "\sum", "\left" that are invalid JSON escapes
+    const repaired = jsonSlice.replace(/\\(?!["\\/bfnrtu])/g, '\\\\');
+    try {
+      return JSON.parse(repaired) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+}
+
 /**
- * Parse structured JSON grading result returned by an LLM (resilient to code fences & extra text).
+ * Parse structured JSON grading result returned by an LLM (resilient to code fences,
+ * single-backslash LaTeX commands inside JSON, and extra prose).
  */
 export function parseAIGradeResponse(rawContent: string, thinking?: string): AIGradeResult {
   const jsonFenceMatch = rawContent.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -780,21 +1414,21 @@ export function parseAIGradeResponse(rawContent: string, thinking?: string): AIG
   const lastBrace = candidate.lastIndexOf('}');
 
   if (firstBrace !== -1 && lastBrace > firstBrace) {
-    try {
-      const parsed = JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
+    const parsed = parseLenientGradeJson(candidate.slice(firstBrace, lastBrace + 1));
+    if (parsed) {
       const score = Math.max(0, Math.min(100, Number(parsed.score ?? 60)));
+      const cleanStr = (v: unknown, fallback: string = '') =>
+        restoreLatexControlEscapes(String(v ?? fallback));
       return {
         score,
         passed: score >= 75,
-        masteryGap: String(parsed.masteryGap || '请核对推导关键步与边界假设。'),
-        strengths: Array.isArray(parsed.strengths) ? parsed.strengths.map(String) : [],
-        weaknesses: Array.isArray(parsed.weaknesses) ? parsed.weaknesses.map(String) : [],
-        idealAnswerSummary: String(parsed.idealAnswerSummary || ''),
-        suggestedNextStep: String(parsed.suggestedNextStep || '结合参考答案重做一遍关键推导。'),
+        masteryGap: cleanStr(parsed.masteryGap || '请核对推导关键步与边界假设。'),
+        strengths: Array.isArray(parsed.strengths) ? parsed.strengths.map((s) => cleanStr(s)) : [],
+        weaknesses: Array.isArray(parsed.weaknesses) ? parsed.weaknesses.map((w) => cleanStr(w)) : [],
+        idealAnswerSummary: cleanStr(parsed.idealAnswerSummary || ''),
+        suggestedNextStep: cleanStr(parsed.suggestedNextStep || '结合参考答案重做一遍关键推导。'),
         thinking,
       };
-    } catch {
-      // Fallback below
     }
   }
 
@@ -825,18 +1459,21 @@ export async function gradeAnswerWithAI(
     referenceAnswer: string;
     rubricPoints: string[];
     userAnswer: string;
+    userImages?: ImageAttachment[];
   },
   onThinkingUpdate?: (thinking: string) => void,
 ): Promise<AIGradeResult> {
+  const hasImages = Boolean(params.userImages && params.userImages.length > 0);
   const systemPrompt = `你是《信息科学经典理论》课程的严格阅卷与费曼诊断专家。
-请根据题目、参考解答、评分要点，对学生的中文/Markdown/LaTeX作答进行精准打分与认知漏洞诊断。
+请根据题目、参考解答、评分要点，对学生的中文/Markdown/LaTeX作答${hasImages ? '以及附带的手写推导/公式图片' : ''}进行精准打分与认知漏洞诊断。
+注意：所有数学符号与公式请使用合法 JSON 双反斜杠转义（例如 "$\\\\log_2 \\\\frac{1}{8}$"），便于页面 KaTeX 直接渲染。
 只输出合法 JSON（可以包裹在 \`\`\`json ... \`\`\` 中），字段必须严格包含：
 {
   "score": 0到100的整数（>=75视为过关，<75视为需收入错题本）,
-  "masteryGap": "一句话精准指出核心认知漏洞或已掌握的亮点",
-  "strengths": ["答对或直觉准确的点1", "..."],
-  "weaknesses": ["遗漏的假设/公式错误/概念混淆1", "..."],
-  "idealAnswerSummary": "简明扼要的满分核心思路（支持 LaTeX 如 $D(p\\|q)\\ge 0$）",
+  "masteryGap": "一句话精准指出核心认知漏洞或已掌握的亮点（支持 LaTeX）",
+  "strengths": ["答对或直觉准确的点1（支持 LaTeX）", "..."],
+  "weaknesses": ["遗漏的假设/公式错误/概念混淆1（支持 LaTeX）", "..."],
+  "idealAnswerSummary": "简明扼要的满分核心思路（支持 LaTeX 如 $D(p\\\\|q)\\\\ge 0$）",
   "suggestedNextStep": "下一步最功利的巩固动作"
 }`;
 
@@ -850,14 +1487,16 @@ ${params.referenceAnswer}
 【核心得分点】：
 ${params.rubricPoints.map((p, i) => `${i + 1}. ${p}`).join('\n')}
 
-【学生作答】：
-${params.userAnswer}`;
+【学生文字作答】：
+${params.userAnswer.trim() || (hasImages ? '（学生未输入文字，请直接识别并批改下方附带的手写推导图片）' : '')}${
+    hasImages ? `\n\n【附带图片】：共 ${params.userImages!.length} 张手写/草稿图片，请逐行核对公式推导与边界条件。` : ''
+  }`;
 
   const result = await streamAIChat(
     config,
     [
       { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt },
+      { role: 'user', content: userPrompt, images: params.userImages },
     ],
     {
       onUpdate: (partial) => {

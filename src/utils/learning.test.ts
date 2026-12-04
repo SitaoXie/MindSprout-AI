@@ -17,6 +17,7 @@ import {
   recordExerciseOutcome,
 } from './mistakes.ts';
 import {
+  buildAlternateOpenAIChatUrl,
   buildGeminiModelsUrl,
   buildGeminiRequestBody,
   buildGeminiStreamUrl,
@@ -25,11 +26,27 @@ import {
   buildOpenAIModelsUrl,
   buildOpenAIRequestBody,
   DEFAULT_AI_CONFIG,
+  isAIConfigReady,
+  isLocalOrPrivateUrl,
+  normalizeBaseUrl,
   parseAIGradeResponse,
   parseModelsResponse,
+  parseOpenAIRawBody,
   parseThinkingContent,
 } from './aiClient.ts';
+import { isPrivateOrReservedIp, validateProxyTargetUrl } from './proxyValidation.ts';
+import { parseDataUrl } from './imageInput.ts';
+import {
+  createChatSession,
+  deleteChatSession,
+  deriveSessionTitle,
+  getLatestSessionForUnit,
+  groupSessionsByChapter,
+  sanitizeSessionsForStorage,
+  updateSessionMessages,
+} from './chatHistory.ts';
 import { getCustomChapterTemplate, validateCustomChapter } from './curriculumLoader.ts';
+import { BUILT_IN_CHAPTERS } from '../data/chapters/index.ts';
 import type { Chapter, Exercise, LearningState } from '../types/learning.ts';
 
 test('SM-2 scheduleReview advances intervals on good/easy ratings and resets on lapse', () => {
@@ -458,3 +475,338 @@ test('due reminder summary and attached review exercises link mistakes and unit 
   assert.equal(attachedForUnit[1].exercise.id, 'ex-1');
   assert.equal(attachedForUnit[1].source, 'unit-practice');
 });
+
+test('built-in curriculum meets closed-book exam fidelity, micro-unit split, scaffold, and sandbox invariants', () => {
+  assert.equal(BUILT_IN_CHAPTERS.length, 8);
+  assert.deepEqual(
+    BUILT_IN_CHAPTERS.map((ch) => ch.code),
+    ['U01', 'U02', 'U03', 'U04', 'U05', 'U06', 'U07', 'U08'],
+  );
+
+  const u01 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U01')!;
+  const u02 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U02')!;
+  const u04 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U04')!;
+  const u07 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U07')!;
+
+  assert.equal(u02.units.length, 4, 'U02 should be split into 4 micro-units');
+  assert.ok(
+    u02.units.some((u) => u.id === 'ch02-u3'),
+    'U02 should preserve ch02-u3 ID for backward compatibility',
+  );
+  assert.equal(u04.units.length, 3, 'U04 should be split into 3 micro-units');
+
+  const totalUnits = BUILT_IN_CHAPTERS.reduce((sum, ch) => sum + ch.units.length, 0);
+  const totalExercises = BUILT_IN_CHAPTERS.reduce((sum, ch) => sum + ch.exercises.length, 0);
+  assert.equal(totalUnits, 19);
+  assert.ok(totalExercises >= 36, `Expected >= 36 exercises, got ${totalExercises}`);
+
+  // No stale Ch03/Ch04/Ch06/Ch07 cross-references in U01
+  const u01Text = JSON.stringify(u01);
+  assert.equal(/Ch0[3467]/i.test(u01Text), false, 'U01 must not contain stale Ch03/Ch04/Ch06/Ch07 references');
+
+  // Interactive sandbox placement
+  const u02Widgets = u02.units.map((u) => u.widgetId).filter(Boolean);
+  assert.ok(u02Widgets.includes('kl-asymmetry'), 'U02 should include kl-asymmetry sandbox');
+  assert.equal(u02Widgets.includes('entropy-bsc'), false, 'U02 must not spoil BSC capacity');
+
+  const u04Widgets = u04.units.map((u) => u.widgetId).filter(Boolean);
+  assert.ok(u04Widgets.includes('entropy-bsc'), 'U04 should include entropy-bsc sandbox');
+
+  const u07Widgets = u07.units.map((u) => u.widgetId).filter(Boolean);
+  assert.ok(u07Widgets.includes('mdl-tradeoff'), 'U07 should include mdl-tradeoff sandbox');
+
+  // Every unit has workedExample + memoryCards; every exercise references a real unit in its chapter; no original PDFs shipped
+  for (const ch of BUILT_IN_CHAPTERS) {
+    assert.equal(ch.slides.length, 0, `Built-in chapter ${ch.code} must not expose original slide PDFs`);
+    const unitIds = new Set(ch.units.map((u) => u.id));
+    for (const u of ch.units) {
+      assert.ok(u.workedExample, `Unit ${u.id} missing workedExample`);
+      assert.ok(
+        (u.workedExample?.steps.length ?? 0) >= 2,
+        `Unit ${u.id} workedExample should have >= 2 steps`,
+      );
+      assert.ok(u.workedExample!.takeaway.trim().length > 0, `Unit ${u.id} workedExample missing takeaway`);
+      assert.ok(
+        (u.memoryCards?.length ?? 0) >= 2,
+        `Unit ${u.id} should have >= 2 formula memoryCards`,
+      );
+    }
+    for (const ex of ch.exercises) {
+      assert.equal(ex.chapterId, ch.id, `Exercise ${ex.id} has mismatched chapterId`);
+      assert.ok(unitIds.has(ex.unitId), `Exercise ${ex.id} references unknown unitId ${ex.unitId}`);
+    }
+  }
+});
+
+test('validateCustomChapter preserves optional workedExample and memoryCards scaffolds', () => {
+  const tpl = JSON.parse(getCustomChapterTemplate());
+  tpl.units[0].workedExample = {
+    title: '奈奎斯特最低采样率计算',
+    question: '带宽为 4 kHz 的实带限信号，无失真采样频率至少为多少？',
+    steps: [
+      '确定最高频率：$f_{\\max} = 4\\text{ kHz}$',
+      '应用采样定理：$f_s > 2 f_{\\max} = 8\\text{ kHz}$',
+    ],
+    takeaway: '临界采样需要理想低通滤波器。',
+  };
+  tpl.units[0].memoryCards = [
+    { name: '奈奎斯特条件', formula: 'f_s > 2 f_{\\max}', condition: '带限实信号' },
+  ];
+
+  const res = validateCustomChapter(tpl, 8);
+  assert.equal(res.valid, true);
+  assert.equal(res.chapter?.units[0].workedExample?.steps.length, 2);
+  assert.equal(res.chapter?.units[0].memoryCards?.length, 1);
+  assert.equal(res.chapter?.units[0].memoryCards?.[0].name, '奈奎斯特条件');
+});
+
+test('URL normalization, smart /v1 completion, and flexible config readiness handle real curl endpoints', () => {
+  assert.equal(normalizeBaseUrl('localhost:11434/v1/'), 'http://localhost:11434/v1');
+  assert.equal(normalizeBaseUrl('api.relay.example.com'), 'https://api.relay.example.com');
+  assert.equal(buildOpenAIChatUrl('http://localhost:11434'), 'http://localhost:11434/v1/chat/completions');
+  assert.equal(buildOpenAIChatUrl('https://relay.example.com'), 'https://relay.example.com/v1/chat/completions');
+  assert.equal(buildOpenAIChatUrl('https://ark.cn-beijing.volces.com/api/v3'), 'https://ark.cn-beijing.volces.com/api/v3/chat/completions');
+  assert.equal(buildOpenAIChatUrl('https://relay.example.com/v1/models'), 'https://relay.example.com/v1/chat/completions');
+  assert.equal(buildOpenAIModelsUrl('http://localhost:11434'), 'http://localhost:11434/v1/models');
+  assert.equal(
+    buildAlternateOpenAIChatUrl('https://relay.example.com/v1/chat/completions'),
+    'https://relay.example.com/chat/completions',
+  );
+  assert.equal(
+    buildAlternateOpenAIChatUrl('https://relay.example.com/chat/completions'),
+    'https://relay.example.com/v1/chat/completions',
+  );
+
+  assert.equal(isLocalOrPrivateUrl('http://localhost:11434/v1'), true);
+  assert.equal(isLocalOrPrivateUrl('http://192.168.1.20:8000/v1'), true);
+  assert.equal(isLocalOrPrivateUrl('https://api.deepseek.com/v1'), false);
+
+  // Custom keyless relay should be allowed even if preset is 'openai'
+  assert.equal(
+    isAIConfigReady({
+      ...DEFAULT_AI_CONFIG,
+      preset: 'openai',
+      baseUrl: 'https://my-campus-relay.edu.cn/v1',
+      apiKey: '',
+      model: 'qwen3-32b',
+    }),
+    true,
+  );
+  // Official OpenAI host still requires an API key
+  assert.equal(
+    isAIConfigReady({
+      ...DEFAULT_AI_CONFIG,
+      preset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: '',
+      model: 'gpt-4o-mini',
+    }),
+    false,
+  );
+});
+
+test('parseOpenAIRawBody parses plain JSON, unterminated SSE, HTTP 200 error objects, and Ollama NDJSON', () => {
+  const plainJson = JSON.stringify({
+    choices: [{ message: { content: [{ type: 'text', text: '香农熵 $H(X)$' }], reasoning_content: '先看定义' } }],
+  });
+  const parsedJson = parseOpenAIRawBody(plainJson);
+  assert.equal(parsedJson.content, '香农熵 $H(X)$');
+  assert.equal(parsedJson.thinking, '先看定义');
+
+  const http200Error = JSON.stringify({ error: { message: 'Invalid model ID' } });
+  const parsedErr = parseOpenAIRawBody(http200Error);
+  assert.equal(parsedErr.errorMessage, 'Invalid model ID');
+
+  const unterminatedSse =
+    'data: {"choices":[{"delta":{"reasoning":"步1"}}]}\n' +
+    'data: {"choices":[{"delta":{"content":"结论 OK"}}]}';
+  const parsedSse = parseOpenAIRawBody(unterminatedSse);
+  assert.equal(parsedSse.thinking, '步1');
+  assert.equal(parsedSse.content, '结论 OK');
+
+  const ollamaNdjson =
+    '{"message":{"thinking":"检查前提","content":""}}\n{"message":{"content":"通过"}}';
+  const parsedOllama = parseOpenAIRawBody(ollamaNdjson);
+  assert.equal(parsedOllama.thinking, '检查前提');
+  assert.equal(parsedOllama.content, '通过');
+});
+
+test('validateProxyTargetUrl enforces strict SSRF and AI-endpoint path allowlisting', () => {
+  assert.equal(validateProxyTargetUrl('https://api.deepseek.com/v1/chat/completions').valid, true);
+  assert.equal(validateProxyTargetUrl('https://relay.example.com/v1/models').valid, true);
+  assert.equal(
+    validateProxyTargetUrl(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse',
+    ).valid,
+    true,
+  );
+
+  // Reject loopback, private LAN, cloud metadata, non-http schemes, and non-AI paths
+  assert.equal(validateProxyTargetUrl('http://localhost:11434/v1/chat/completions').valid, false);
+  assert.equal(validateProxyTargetUrl('http://127.0.0.1:8000/v1/models').valid, false);
+  assert.equal(validateProxyTargetUrl('http://169.254.169.254/v1/models').valid, false);
+  assert.equal(validateProxyTargetUrl('http://metadata.google.internal/v1/models').valid, false);
+  assert.equal(validateProxyTargetUrl('http://192.168.1.5:8000/v1/chat/completions').valid, false);
+  assert.equal(validateProxyTargetUrl('file:///etc/passwd').valid, false);
+  assert.equal(validateProxyTargetUrl('https://example.com/admin/secret').valid, false);
+  assert.equal(isPrivateOrReservedIp('::ffff:127.0.0.1'), true);
+  assert.equal(isPrivateOrReservedIp('::ffff:169.254.169.254'), true);
+  assert.equal(isPrivateOrReservedIp('8.8.8.8'), false);
+});
+
+test('multimodal request builders format OpenAI image_url and Gemini inlineData cleanly', () => {
+  const sampleImg = {
+    id: 'img-1',
+    name: 'draft.png',
+    mimeType: 'image/png',
+    dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+  };
+
+  const parsed = parseDataUrl(sampleImg.dataUrl);
+  assert.deepEqual(parsed, { mimeType: 'image/png', base64: 'iVBORw0KGgo=' });
+  assert.equal(parseDataUrl('not-a-data-url'), null);
+
+  const openaiBody = buildOpenAIRequestBody(DEFAULT_AI_CONFIG, [
+    { role: 'system', content: '你是导师' },
+    { role: 'user', content: '请检查手写公式', images: [sampleImg] },
+  ]) as { messages: Array<{ role: string; content: unknown }> };
+
+  assert.equal(openaiBody.messages[0].content, '你是导师');
+  assert.ok(Array.isArray(openaiBody.messages[1].content));
+  const parts = openaiBody.messages[1].content as Array<Record<string, unknown>>;
+  assert.equal(parts[0].type, 'text');
+  assert.equal(parts[1].type, 'image_url');
+  assert.deepEqual(parts[1].image_url, { url: sampleImg.dataUrl });
+
+  const geminiBody = buildGeminiRequestBody(
+    { ...DEFAULT_AI_CONFIG, protocol: 'gemini' },
+    [{ role: 'user', content: '请批改', images: [sampleImg] }],
+  ) as { contents: Array<{ parts: Array<Record<string, unknown>> }> };
+
+  assert.deepEqual(geminiBody.contents[0].parts[0], { text: '请批改' });
+  assert.deepEqual(geminiBody.contents[0].parts[1], {
+    inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgo=' },
+  });
+});
+
+test('parseAIGradeResponse repairs unescaped single-backslash LaTeX commands inside JSON', () => {
+  // Single backslashes like \log_2 and \frac inside JSON would fail strict JSON.parse or turn \f into form-feed
+  const rawWithSingleBackslashes =
+    '```json\n{"score": 90, "masteryGap": "已写出 $I(a)-I(a|b)$", "strengths": ["计算正确：$I(a)=-\\log_2\\frac{1}{8}=3$ bit"], "weaknesses": ["建议写成 $-\\log_2\\left(\\frac{1}{8}\\right)$"], "idealAnswerSummary": "$I(a;b)=\\log_2\\frac{P(a|b)}{P(a)}$", "suggestedNextStep": "多练 $\\text{KL}$ 散度"}\n```';
+  // Simulate an LLM omitting double escaping on \log_2 and \frac
+  const sloppyRaw = rawWithSingleBackslashes.replace(/\\\\/g, '\\');
+  const graded = parseAIGradeResponse(sloppyRaw);
+  assert.equal(graded.score, 90);
+  assert.equal(graded.passed, true);
+  assert.ok(graded.strengths[0].includes('\\log_2'), `Expected \\log_2 in ${graded.strengths[0]}`);
+  assert.ok(graded.strengths[0].includes('\\frac{1}{8}'), `Expected \\frac in ${graded.strengths[0]}`);
+  assert.ok(graded.weaknesses[0].includes('\\right)'), `Expected \\right) in ${graded.weaknesses[0]}`);
+  assert.ok(graded.suggestedNextStep.includes('\\text{KL}'), `Expected \\text in ${graded.suggestedNextStep}`);
+});
+
+test('per-unit AI chat history groups by chapter order, derives titles, and resolves latest unit session', () => {
+  const t0 = 1_700_000_000_000;
+  let sessions = updateSessionMessages(
+    [],
+    's-u03',
+    {
+      chapterId: 'ch04',
+      chapterCode: 'U03',
+      unitId: 'ch04-u1',
+      unitTitle: 'Kraft不等式与前缀码',
+    },
+    () => [
+      { id: 'm1', role: 'user', content: '为什么 Kraft 不等式是 $\\sum D^{-l_i} \\le 1$？', timestamp: t0 },
+      { id: 'm2', role: 'assistant', content: '因为前缀码对应 D 叉树叶子节点。', timestamp: t0 + 100 },
+    ],
+    t0 + 100,
+  );
+
+  sessions = updateSessionMessages(
+    sessions,
+    's-u01-a',
+    {
+      chapterId: 'ch01',
+      chapterCode: 'U01',
+      unitId: 'ch01-u1',
+      unitTitle: '信息的本质',
+    },
+    () => [{ id: 'm3', role: 'user', content: '自信息和信息熵的区别是什么？', timestamp: t0 + 200 }],
+    t0 + 200,
+  );
+
+  sessions = updateSessionMessages(
+    sessions,
+    's-u01-b',
+    {
+      chapterId: 'ch01',
+      chapterCode: 'U01',
+      unitId: 'ch01-u1',
+      unitTitle: '信息的本质',
+    },
+    () => [{ id: 'm4', role: 'user', content: '互信息什么时候可以为负？', timestamp: t0 + 500 }],
+    t0 + 500,
+  );
+
+  // Latest session for ch01-u1 should be s-u01-b
+  const latestU01 = getLatestSessionForUnit(sessions, 'ch01', 'ch01-u1');
+  assert.equal(latestU01?.id, 's-u01-b');
+  assert.equal(latestU01?.title, '互信息什么时候可以为负？');
+
+  // Grouping follows curriculum chapter order (U01 before U03)
+  const groups = groupSessionsByChapter(sessions, BUILT_IN_CHAPTERS);
+  assert.deepEqual(
+    groups.map((g) => g.chapterCode),
+    ['U01', 'U03'],
+  );
+  assert.equal(groups[0].sessions.length, 2);
+  assert.equal(groups[0].sessions[0].id, 's-u01-b');
+  assert.equal(groups[1].sessions[0].id, 's-u03');
+
+  // Delete one session and verify remaining state
+  const afterDelete = deleteChatSession(sessions, 's-u01-b');
+  assert.equal(getLatestSessionForUnit(afterDelete, 'ch01', 'ch01-u1')?.id, 's-u01-a');
+  assert.equal(deriveSessionTitle('##   请解释 $$H(X|Y)$$ 含义\n详细一点'), '请解释 [公式] 含义 详细一点');
+});
+
+test('sanitizeSessionsForStorage clears streaming flags, drops empty drafts, and trims old image payloads', () => {
+  const img = { id: 'i1', name: 'note.png', mimeType: 'image/png', dataUrl: 'data:image/png;base64,AAAA' };
+  const sNew = createChatSession(
+    { chapterId: 'ch02', chapterCode: 'U02', unitId: 'ch02-u1', unitTitle: '信息熵' },
+    {
+      id: 'new',
+      now: 2000,
+      messages: [
+        { id: 'u1', role: 'user', content: '看图', images: [img], timestamp: 2000 },
+        { id: 'a1', role: 'assistant', content: '正在生成', isStreaming: true, timestamp: 2001 },
+      ],
+    },
+  );
+  const sOld = createChatSession(
+    { chapterId: 'ch01', chapterCode: 'U01', unitId: 'ch01-u1', unitTitle: '信息的本质' },
+    {
+      id: 'old',
+      now: 1000,
+      messages: [{ id: 'u2', role: 'user', content: '旧图', images: [img], timestamp: 1000 }],
+    },
+  );
+  const sEmpty = createChatSession(
+    { chapterId: 'ch04', chapterCode: 'U04', unitId: 'ch04-u1', unitTitle: '信道容量' },
+    { id: 'empty', now: 3000, messages: [] },
+  );
+
+  const sanitized = sanitizeSessionsForStorage([sOld, sEmpty, sNew], {
+    keepImagesInLatestSessions: 1,
+  });
+
+  assert.equal(sanitized.length, 2, 'Empty draft session should be dropped');
+  assert.equal(sanitized[0].id, 'new');
+  assert.equal(sanitized[0].messages[0].images?.length, 1, 'Newest session keeps images');
+  assert.equal(sanitized[0].messages[1].isStreaming, undefined, 'Transient isStreaming flag removed');
+  assert.equal(sanitized[1].id, 'old');
+  assert.equal(sanitized[1].messages[0].images, undefined, 'Older session images stripped for quota safety');
+});
+
+
+
+

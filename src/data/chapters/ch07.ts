@@ -7,15 +7,9 @@ export const ch07: Chapter = {
   moduleTitle: '模块三 · 统计推断与信号频谱',
   code: 'CH 07',
   title: '费舍尔信息、CRB 下界与自然梯度',
-  subtitle: '得分函数、FIM 三大等价形式、Cramér-Rao 界与统计流形自然梯度',
-  prerequisites: ['ch02', 'ch06'],
-  slides: [
-    {
-      label: 'Lect.07 Fisher Information（原版课件）',
-      pdfPath: '/assets/aistudio/Lect.07-Fisher-Information_c05157bf.pdf',
-      pageHint: '26页 · FIM三等价 / CRB / 自然梯度',
-    },
-  ],
+  subtitle: '得分函数、FIM 三大等价形式、标量/矩阵 CRB 与自然梯度拉格朗日推导',
+  prerequisites: ['ch02'],
+  slides: [],
   units: [
     {
       id: 'ch07-u1',
@@ -40,6 +34,36 @@ $$\\mathbb{E}_{p_\\theta}[s_\\theta(X)] = \\int p_\\theta(x)\\frac{\\nabla_\\the
    即 $F(\\theta) = \\left.\\nabla_{\\theta'}^2 D_{\\text{KL}}(p_\\theta \\| p_{\\theta'})\\right|_{\\theta'=\\theta}$。
 
 - **独立同分布可加性**：$n$ 个 i.i.d. 样本的 Fisher 信息为 $I_n(\\theta) = n I_1(\\theta)$。`,
+      widgetId: 'fisher-crb',
+      workedExample: {
+        title: '计算二维高斯均值与方差 $\\theta=(\\mu,\\sigma^2)$ 的 Fisher 信息矩阵',
+        question:
+          '设单样本 $X\\sim\\mathcal{N}(\\mu, \\sigma^2)$，令参数向量 $\\theta = (\\mu, v)^\\top$（其中 $v=\\sigma^2$）。用负期望海森矩阵求出 $2\\times 2$ Fisher 信息矩阵 $F(\\mu, v)$。',
+        steps: [
+          '写对数似然：$\\ell(\\mu,v) = -\\frac{1}{2}\\ln(2\\pi) - \\frac{1}{2}\\ln v - \\frac{(x-\\mu)^2}{2v}$。',
+          '求一阶偏导：$\\frac{\\partial\\ell}{\\partial\\mu} = \\frac{x-\\mu}{v}$，$\\frac{\\partial\\ell}{\\partial v} = -\\frac{1}{2v} + \\frac{(x-\\mu)^2}{2v^2}$。',
+          '求二阶偏导并取负期望（利用 $\\mathbb{E}[X-\\mu]=0,\\, \\mathbb{E}[(X-\\mu)^2]=v$）：\n- $-\\mathbb{E}[\\ell_{\\mu\\mu}] = \\frac{1}{v}$；\n- $-\\mathbb{E}[\\ell_{\\mu v}] = \\mathbb{E}\\left[\\frac{X-\\mu}{v^2}\\right] = 0$（均值与方差正交！）；\n- $-\\mathbb{E}[\\ell_{vv}] = -\\left(\\frac{1}{2v^2} - \\frac{v}{v^3}\\right) = \\frac{1}{2v^2}$。',
+          '汇总得对角矩阵：$F(\\mu, \\sigma^2) = \\begin{pmatrix} 1/\\sigma^2 & 0 \\\\ 0 & 1/(2\\sigma^4) \\end{pmatrix}$！',
+        ],
+        takeaway: '闭卷算 Fisher 信息**优先用形式 2（负期望海森矩阵）**：对指数族分布求两次导往往把随机变量直接消掉或化为一次矩，比算得分平方期望快一倍！',
+      },
+      memoryCards: [
+        {
+          name: '得分函数及其零均值性',
+          formula: '$$s_\\theta(x) = \\nabla_\\theta\\log p_\\theta(x), \\quad \\mathbb{E}_{p_\\theta}[s_\\theta(X)] = 0$$',
+          condition: '需满足积分与求导可交换的正则条件',
+        },
+        {
+          name: 'FIM 三大等价形式',
+          formula: '$$F(\\theta) = \\mathbb{E}[s_\\theta s_\\theta^\\top] = -\\mathbb{E}[\\nabla_\\theta^2\\log p_\\theta] = \\nabla_{\\theta\'}^2 D_{\\text{KL}}(p_\\theta\\|p_{\\theta\'})|_{\\theta\'=\\theta}$$',
+          condition: '对称半正定；$n$ 个 i.i.d. 样本满足 $F_n = n F_1$',
+        },
+        {
+          name: 'KL 散度局部黎曼度规展开',
+          formula: '$$D_{\\text{KL}}(p_\\theta\\|p_{\\theta+\\Delta\\theta}) \\approx \\frac{1}{2}\\Delta\\theta^\\top F(\\theta)\\Delta\\theta$$',
+          condition: '衔接 U06 自然梯度与 U07 MDL 几何体积的核心桥梁',
+        },
+      ],
       boundaryTraps: [
         '形式 1 与形式 2 的等价需要**积分与求导可交换**（支撑集不随 $\\theta$ 变化！）；经典反例是均匀分布 $U(0,\\theta)$，其支撑集依赖 $\\theta$，正则条件失效。',
         '不要混淆**香农熵**与**费舍尔信息**：香农熵是关于概率分布的**全局**不确定性，与坐标标度无关；费舍尔信息是参数空间上的**局部**灵敏度，受参数化坐标影响。',
@@ -49,30 +73,61 @@ $$\\mathbb{E}_{p_\\theta}[s_\\theta(X)] = \\int p_\\theta(x)\\frac{\\nabla_\\the
         '说明形式1（得分方差）、形式2（对数似然负期望曲率）、形式3（KL散度局部二阶曲率/黎曼度规）',
         '说明 $D_{\\text{KL}}(p_\\theta\\|p_{\\theta\'})$ 在 $\\theta\'=\\theta$ 处取最小值 0，故一阶导数为 0，二阶泰勒首项即 $\\frac{1}{2}\\Delta\\theta^\\top F(\\theta)\\Delta\\theta$',
       ],
-      widgetId: 'fisher-crb',
       tags: ['Fisher信息', '得分函数', 'KL散度'],
     },
     {
       id: 'ch07-u2',
-      title: 'Cramér-Rao 下界、MLE 渐近正态性与自然梯度',
-      subtitle: '从参数估计精度天花板到深度学习二阶优化（Amari 1998）',
+      title: '标量/矩阵 CRB 下界、MLE 效率与自然梯度推导',
+      subtitle: '从参数估计精度天花板到统计流形最速下降（Amari 1998）',
       difficulty: 3,
       estimatedMinutes: 14,
-      oneLiner: '任何无偏估计的方差都不可能突破 $\\frac{1}{I(\\theta)}$，而自然梯度通过乘以 $F^{-1}$ 在“分布变化等距”的黎曼流形上走出真正最陡的下降方向。',
+      oneLiner: '任何无偏估计的协方差矩阵都不可能优于 $F(\\theta)^{-1}$，而自然梯度通过把欧氏球换成 KL 散度球，直接导出 $F^{-1}\\nabla L$。',
       intuition: '普通梯度下降在参数坐标里每步走相同的欧氏距离 $\\|\\Delta\\theta\\|$，但对高斯分布 $\\mathcal{N}(\\mu,\\sigma^2)$ 而言，当 $\\sigma=0.01$ 时改一点 $\\mu$ 分布就面目全非，而当 $\\sigma=100$ 时改同样 $\\mu$ 分布几乎没变！自然梯度改用 KL 散度衡量步长，自动完成尺度自适应。',
-      formalContent: `### 1. Cramér-Rao 不等式（CRB）与 MLE 效率
-对任意无偏估计量 $\\hat{\\theta}(X_{1:n})$（$\\mathbb{E}[\\hat{\\theta}]=\\theta$），利用 Cauchy-Schwarz 不等式直接推出：
-$$\\text{Var}(\\hat{\\theta}) \\ge \\frac{1}{I_n(\\theta)} = \\frac{1}{n I_1(\\theta)}$$
-**MLE 的渐近最优性**：在大样本下，最大似然估计渐近服从正态分布并**恰好达到 CRB 下界**：
-$$\\sqrt{n}(\\hat{\\theta}_{\\text{MLE}} - \\theta^*) \\xrightarrow{d} \\mathcal{N}\\bigl(0,\\, I_1(\\theta^*)^{-1}\\bigr)$$
+      formalContent: `### 1. Cramér-Rao 不等式（标量与多参数矩阵形式）
+对任意无偏估计量 $\\hat{\\theta}(X_{1:n})$（$\\mathbb{E}[\\hat{\\theta}]=\\theta$）：
+- **标量形式**（由 Cauchy-Schwarz 一步推出）：
+  $$\\text{Var}(\\hat{\\theta}) \\ge \\frac{1}{I_n(\\theta)} = \\frac{1}{n I_1(\\theta)}$$
+- **多参数向量矩阵形式（勒夫纳半正定序）**：
+  $$\\text{Cov}(\\hat{\\theta}) \\succeq F_n(\\theta)^{-1} = \\frac{1}{n} F_1(\\theta)^{-1}$$
+  即 $\\text{Cov}(\\hat{\\theta}) - F_n(\\theta)^{-1}$ 为半正定矩阵（特例：每个分量的方差满足 $\\text{Var}(\\hat{\\theta}_i) \\ge [F_n(\\theta)^{-1}]_{ii}$）。
+- **MLE 的渐近有效性**：大样本下最大似然估计自动达到 CRB 下界：
+  $$\\sqrt{n}(\\hat{\\theta}_{\\text{MLE}} - \\theta^*) \\xrightarrow{d} \\mathcal{N}\\bigl(0,\\, F_1(\\theta^*)^{-1}\\bigr)$$
 
-### 2. 自然梯度（Natural Gradient, Amari 1998）
-在欧氏空间限制 $\\|\\Delta\\theta\\|_2^2 \\le \\epsilon^2$ 下最速下降方向是 $-\\nabla L(\\theta)$。
-在概率分布流形上，改用 **KL 散度约束** $D_{\\text{KL}}(p_\\theta \\| p_{\\theta+\\Delta\\theta}) \\approx \\frac{1}{2}\\Delta\\theta^\\top F(\\theta)\\Delta\\theta \\le \\epsilon^2$，求极值得：
-$$\\tilde{\\nabla} L(\\theta) = F(\\theta)^{-1} \\nabla L(\\theta)$$
-更新规则：
-$$\\theta_{t+1} = \\theta_t - \\eta F(\\theta_t)^{-1} \\nabla L(\\theta_t)$$
-**核心优势**：对参数重参数化近似不变，能缓解病态曲率与梯度消失（对应深度强化学习中的 TRPO/PPO 与二阶优化 K-FAC）。`,
+### 2. 自然梯度（Natural Gradient, Amari 1998）3 行拉格朗日推导
+在分布空间中施加 **KL 信任域约束**，求解最小化一阶泰勒展开后的损失：
+$$\\min_{\\Delta\\theta} \\; L(\\theta) + \\nabla L(\\theta)^\\top \\Delta\\theta \\quad \\text{s.t.} \\quad D_{\\text{KL}}(p_\\theta\\|p_{\\theta+\\Delta\\theta}) \\approx \\frac{1}{2}\\Delta\\theta^\\top F(\\theta)\\Delta\\theta \\le \\epsilon^2$$
+1. 构造拉格朗日函数：$\\mathcal{J}(\\Delta\\theta,\\lambda) = \\nabla L(\\theta)^\\top \\Delta\\theta + \\frac{\\lambda}{2}\\Delta\\theta^\\top F(\\theta)\\Delta\\theta$；
+2. 对 $\\Delta\\theta$ 求梯度令为零：$\\nabla L(\\theta) + \\lambda F(\\theta)\\Delta\\theta = 0$；
+3. 解得自然梯度下降方向与更新规则：
+$$\\tilde{\\nabla} L(\\theta) = F(\\theta)^{-1}\\nabla L(\\theta), \\qquad \\theta_{t+1} = \\theta_t - \\eta F(\\theta_t)^{-1}\\nabla L(\\theta_t)$$`,
+      workedExample: {
+        title: '用 3 行代数完成标量 Cramér-Rao 不等式（CRB）严格证明',
+        question:
+          '设 $T(X)$ 是参数 $\\theta$ 的任意无偏估计量，即 $\\int T(x)p_\\theta(x)dx = \\theta$。在正则条件下，证明 $\\text{Var}(T(X)) \\ge \\frac{1}{I(\\theta)}$。',
+        steps: [
+          '对无偏条件 $\\int T(x)p_\\theta(x)dx = \\theta$ 两边关于 $\\theta$ 求导：$1 = \\int T(x)\\frac{\\partial p_\\theta}{\\partial\\theta}dx = \\int T(x)\\cdot\\frac{\\partial\\log p_\\theta}{\\partial\\theta} p_\\theta(x)dx = \\mathbb{E}[T(X)\\cdot s_\\theta(X)]$。',
+          '因 $\\mathbb{E}[s_\\theta(X)] = 0$，故 $\\text{Cov}(T(X), s_\\theta(X)) = \\mathbb{E}[T\\cdot s_\\theta] - \\mathbb{E}[T]\\cdot 0 = 1$。',
+          '套用 Cauchy-Schwarz 不等式：$1 = [\\text{Cov}(T, s_\\theta)]^2 \\le \\text{Var}(T)\\cdot\\text{Var}(s_\\theta) = \\text{Var}(T)\\cdot I(\\theta)$，移项即证 $\\text{Var}(T) \\ge 1/I(\\theta)$！',
+        ],
+        takeaway: 'CRB 证明就 3 步：**无偏求导得协方差 $=1$ → 减去零均值 $\\mathbb{E}[s_\\theta]=0$ → Cauchy-Schwarz 一刀收尾**！',
+      },
+      memoryCards: [
+        {
+          name: '多参数矩阵 CRB 不等式',
+          formula: '$$\\text{Cov}(\\hat{\\theta}) \\succeq F_n(\\theta)^{-1}$$',
+          condition: '仅对无偏估计成立；有偏估计 MSE 可低于无偏 CRB',
+        },
+        {
+          name: 'MLE 渐近正态性与有效性',
+          formula: '$$\\sqrt{n}(\\hat{\\theta}_{\\text{MLE}}-\\theta^*) \\xrightarrow{d} \\mathcal{N}(0, F_1(\\theta^*)^{-1})$$',
+          condition: '大样本下 MLE 渐近达到 CRB 下界',
+        },
+        {
+          name: '自然梯度定义与更新规则',
+          formula: '$$\\tilde{\\nabla}L(\\theta) = F(\\theta)^{-1}\\nabla L(\\theta)$$',
+          condition: '由 KL 信任域 $\\frac{1}{2}\\Delta\\theta^\\top F\\Delta\\theta\\le\\epsilon^2$ 导出',
+        },
+      ],
       boundaryTraps: [
         'CRB 只针对**无偏估计量**成立；若引入微小偏差（如 Ridge / Stein 收缩估计），均方误差 MSE 有可能低于无偏 CRB（偏差-方差权衡）。',
         '自然梯度虽然把更新方向换成了 $F^{-1}\\nabla L$，但直接求高维神经网络的 $F^{-1}$ 代价是 $O(d^3)$，因此工程上常用对角近似、经验 Fisher 或 Kronecker 分解（K-FAC）。',

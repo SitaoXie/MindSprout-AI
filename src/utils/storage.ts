@@ -1,4 +1,5 @@
 import type {
+  AIChatSession,
   AIConfig,
   AppThemeId,
   Chapter,
@@ -6,10 +7,12 @@ import type {
   ReviewReminderSettings,
 } from '../types/learning';
 import { DEFAULT_AI_CONFIG } from './aiClient';
+import { sanitizeSessionsForStorage } from './chatHistory';
 
 const STORAGE_KEYS = {
   learningState: 'infosci_learning_state_v1',
   aiConfig: 'infosci_ai_config_v1',
+  aiChatHistory: 'infosci_ai_chat_history_v1',
   customChapters: 'infosci_custom_chapters_v1',
   theme: 'infosci_theme_v1',
   reminderSettings: 'infosci_reminder_v1',
@@ -91,6 +94,7 @@ export function loadAIConfig(): AIConfig {
       ...DEFAULT_AI_CONFIG,
       ...parsed,
       thinkingEffort: parsed.thinkingEffort ?? DEFAULT_AI_CONFIG.thinkingEffort,
+      connectionMode: parsed.connectionMode ?? DEFAULT_AI_CONFIG.connectionMode,
     };
   } catch {
     return { ...DEFAULT_AI_CONFIG };
@@ -165,3 +169,49 @@ export function saveReminderSettings(settings: ReviewReminderSettings): void {
     // Ignore
   }
 }
+
+export function loadAIChatSessions(): AIChatSession[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.aiChatHistory);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as AIChatSession[])
+      .filter((item) => item && typeof item.id === 'string' && Array.isArray(item.messages))
+      .map((item) => ({
+        ...item,
+        chapterId: item.chapterId || 'global',
+        chapterCode: item.chapterCode || '通用',
+        unitId: item.unitId || 'general',
+        unitTitle: item.unitTitle || '全局课程问答',
+        title: item.title || '新对话',
+        messages: item.messages.map((m) => ({ ...m, isStreaming: false })),
+      }))
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  } catch {
+    return [];
+  }
+}
+
+export function saveAIChatSessions(sessions: AIChatSession[]): void {
+  const attempts = [
+    sanitizeSessionsForStorage(sessions, { keepImagesInLatestSessions: 12 }),
+    sanitizeSessionsForStorage(sessions, { keepImagesInLatestSessions: 3 }),
+    sanitizeSessionsForStorage(sessions, { keepImagesInLatestSessions: 0 }),
+    sanitizeSessionsForStorage(sessions, {
+      maxSessions: 30,
+      maxMessagesPerSession: 30,
+      keepImagesInLatestSessions: 0,
+    }),
+  ];
+
+  for (const candidate of attempts) {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.aiChatHistory, JSON.stringify(candidate));
+      return;
+    } catch {
+      // Retry with leaner payload if localStorage quota is exceeded (e.g., many pasted images)
+    }
+  }
+}
+

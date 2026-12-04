@@ -8,7 +8,6 @@ import {
   ChevronRight,
   Clock,
   Compass,
-  FileText,
   GraduationCap,
   Loader2,
   PenLine,
@@ -20,6 +19,7 @@ import type {
   BoundaryRecommendation,
   Chapter,
   Exercise,
+  ImageAttachment,
   KnowledgeUnit,
   LearningState,
 } from '../types/learning';
@@ -29,6 +29,8 @@ import { MarkdownMath } from './MarkdownMath';
 import { MathInputEditor } from './MathInputEditor';
 import { InteractiveWidgetHost } from './InteractiveWidgets';
 import { ExerciseCard } from './ExerciseCard';
+import { WorkedExampleBox } from './WorkedExampleBox';
+import { FormulaClozeDeck } from './FormulaClozeDeck';
 
 type WorkspaceTab = 'learn' | 'feynman' | 'practice';
 
@@ -68,8 +70,8 @@ export const ChapterWorkspace: React.FC<ChapterWorkspaceProps> = ({
 }) => {
   const [tab, setTab] = useState<WorkspaceTab>('learn');
   const [showAllChapterExercises, setShowAllChapterExercises] = useState(true);
-  const [activeSlidePath, setActiveSlidePath] = useState<string | null>(null);
   const [feynmanDrafts, setFeynmanDrafts] = useState<Record<string, string>>({});
+  const [feynmanImages, setFeynmanImages] = useState<Record<string, ImageAttachment[]>>({});
   const [feynmanGrading, setFeynmanGrading] = useState(false);
   const [feynmanThinking, setFeynmanThinking] = useState('');
   const [feynmanThinkOpen, setFeynmanThinkOpen] = useState(false);
@@ -102,13 +104,14 @@ export const ChapterWorkspace: React.FC<ChapterWorkspaceProps> = ({
   const isUnitCompleted = state.completedUnitIds.includes(activeUnit.id);
   const savedFeynman = state.feynmanNotes[activeUnit.id];
   const feynmanText = feynmanDrafts[activeUnit.id] ?? savedFeynman?.explanation ?? '';
+  const unitFeynmanImages = feynmanImages[activeUnit.id] ?? [];
 
   const visibleExercises = showAllChapterExercises
     ? activeChapter.exercises
     : activeChapter.exercises.filter((ex) => ex.unitId === activeUnit.id);
 
   const handleFeynmanAIGrade = async () => {
-    if (!feynmanText.trim()) return;
+    if (!feynmanText.trim() && unitFeynmanImages.length === 0) return;
     if (!isAIConfigReady(aiConfig)) {
       onOpenAIConfig();
       return;
@@ -126,10 +129,15 @@ export const ChapterWorkspace: React.FC<ChapterWorkspaceProps> = ({
           referenceAnswer: `${activeUnit.oneLiner}\n\n${activeUnit.intuition}\n\n${activeUnit.formalContent}`,
           rubricPoints: activeUnit.feynmanRubric,
           userAnswer: feynmanText,
+          userImages: unitFeynmanImages.length > 0 ? unitFeynmanImages : undefined,
         },
         (t) => setFeynmanThinking(t),
       );
-      onSaveFeynman(activeUnit.id, feynmanText, res);
+      onSaveFeynman(
+        activeUnit.id,
+        feynmanText.trim() || `[附带 ${unitFeynmanImages.length} 张手写推导图]`,
+        res,
+      );
     } catch (err) {
       setFeynmanError(err instanceof Error ? err.message : 'AI 费曼评估失败，请检查接口配置。');
     } finally {
@@ -139,7 +147,6 @@ export const ChapterWorkspace: React.FC<ChapterWorkspaceProps> = ({
 
   const handleSelectUnitSafe = (chId: string, uId: string) => {
     onSelectUnit(chId, uId);
-    setActiveSlidePath(null);
     setFeynmanError(null);
     setFeynmanThinking('');
   };
@@ -297,54 +304,9 @@ export const ChapterWorkspace: React.FC<ChapterWorkspaceProps> = ({
           <h1 className="mt-2 font-editorial text-2xl font-bold text-slate-950 tracking-tight">
             {activeUnit.title}
           </h1>
-          <p className="mt-1 text-sm text-slate-600">{activeUnit.subtitle}</p>
-
-          {/* Original Slide Reference Strip */}
-          {activeChapter.slides.length > 0 && (
-            <div className="mt-4 flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100">
-              <span className="text-xs font-medium text-slate-500">原版课件对照：</span>
-              {activeChapter.slides.map((slide) => {
-                const isOpen = activeSlidePath === slide.pdfPath;
-                return (
-                  <button
-                    key={slide.pdfPath}
-                    type="button"
-                    onClick={() => setActiveSlidePath(isOpen ? null : slide.pdfPath)}
-                    className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs transition-colors cursor-pointer ${
-                      isOpen
-                        ? 'border-sky-600 bg-sky-50 text-sky-900 font-medium'
-                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-white'
-                    }`}
-                  >
-                    <FileText className="h-3.5 w-3.5 text-sky-700" />
-                    <span>{slide.label}</span>
-                    {slide.pageHint && <span className="text-[11px] text-slate-400">({slide.pageHint})</span>}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Embedded PDF Viewer Drawer (safe inside iframe without window.open) */}
-          {activeSlidePath && (
-            <div className="mt-3 rounded-lg border border-slate-200 overflow-hidden bg-slate-100">
-              <div className="flex items-center justify-between px-3 py-1.5 bg-slate-800 text-white text-xs">
-                <span className="truncate font-mono">{activeSlidePath}</span>
-                <button
-                  type="button"
-                  onClick={() => setActiveSlidePath(null)}
-                  className="text-slate-300 hover:text-white cursor-pointer"
-                >
-                  收起课件预览
-                </button>
-              </div>
-              <iframe
-                title="原版课件 PDF 预览"
-                src={activeSlidePath}
-                className="w-full h-[460px] bg-white"
-              />
-            </div>
-          )}
+          <div className="mt-1 text-sm text-slate-600">
+            <MarkdownMath content={activeUnit.subtitle} inline className="text-slate-600" />
+          </div>
 
           {/* 3-Mode Study Tabs */}
           <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-4">
@@ -403,6 +365,20 @@ export const ChapterWorkspace: React.FC<ChapterWorkspaceProps> = ({
 
               {/* Embedded Interactive Simulation Widget */}
               {activeUnit.widgetId && <InteractiveWidgetHost widgetId={activeUnit.widgetId} />}
+
+              {/* Step-by-Step Worked Example Scaffolding */}
+              {activeUnit.workedExample && (
+                <WorkedExampleBox
+                  unitId={activeUnit.id}
+                  example={activeUnit.workedExample}
+                  onAskAI={(prompt) => onAskAI(prompt, `${activeChapter.code} 示范例题`)}
+                />
+              )}
+
+              {/* Closed-Book Formula Active Recall Cloze Deck */}
+              {activeUnit.memoryCards && activeUnit.memoryCards.length > 0 && (
+                <FormulaClozeDeck unitId={activeUnit.id} cards={activeUnit.memoryCards} />
+              )}
 
               {/* Cognitive Boundary / Exam Traps */}
               {activeUnit.boundaryTraps.length > 0 && (
@@ -486,7 +462,7 @@ export const ChapterWorkspace: React.FC<ChapterWorkspaceProps> = ({
                 <ul className="list-disc pl-5 space-y-1 text-slate-600">
                   {activeUnit.feynmanRubric.map((pt, i) => (
                     <li key={i}>
-                      <MarkdownMath content={pt} compact className="inline" />
+                      <MarkdownMath content={pt} inline className="text-slate-600" />
                     </li>
                   ))}
                 </ul>
@@ -495,23 +471,27 @@ export const ChapterWorkspace: React.FC<ChapterWorkspaceProps> = ({
 
             <MathInputEditor
               id={`feynman-${activeUnit.id}`}
-              label="你的费曼讲解笔记"
+              label="你的费曼讲解笔记（支持手写推导图）"
               value={feynmanText}
               onChange={(val) => setFeynmanDrafts((prev) => ({ ...prev, [activeUnit.id]: val }))}
+              images={unitFeynmanImages}
+              onImagesChange={(nextImgs) =>
+                setFeynmanImages((prev) => ({ ...prev, [activeUnit.id]: nextImgs }))
+              }
               rows={6}
-              placeholder="试着用大白话 + 核心 LaTeX 公式写出你的理解，例如：因为 $D(p\\|q)\\ge 0$..."
+              placeholder="试着用大白话 + 核心 LaTeX 公式写出你的理解，例如：因为 $D(p\\|q)\\ge 0$... 也可直接 Ctrl+V 粘贴手写草稿纸"
             />
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={feynmanGrading || !feynmanText.trim()}
+                  disabled={feynmanGrading || (!feynmanText.trim() && unitFeynmanImages.length === 0)}
                   onClick={handleFeynmanAIGrade}
                   className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-45 cursor-pointer"
                 >
                   {feynmanGrading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                  {feynmanGrading ? '本地直连 AI 诊断漏洞中...' : 'AI 费曼漏洞评估与打分'}
+                  {feynmanGrading ? 'AI 诊断漏洞中...' : 'AI 费曼漏洞评估与打分'}
                 </button>
                 <button
                   type="button"
@@ -562,7 +542,7 @@ export const ChapterWorkspace: React.FC<ChapterWorkspaceProps> = ({
                 )}
 
                 {savedFeynman?.aiFeedback && (
-                  <div className="space-y-2 text-xs">
+                  <div className="space-y-2.5 text-xs">
                     <div className="flex items-center justify-between">
                       <span className="text-sm font-semibold text-slate-900">
                         费曼清晰度评分：<span className="font-mono">{savedFeynman.aiFeedback.score} / 100</span>
@@ -571,16 +551,49 @@ export const ChapterWorkspace: React.FC<ChapterWorkspaceProps> = ({
                         {savedFeynman.aiFeedback.passed ? '真懂过关' : '存在模糊区 · 建议补全'}
                       </span>
                     </div>
-                    <p className="text-slate-700 leading-relaxed">
-                      <strong>核心诊断：</strong>
-                      {savedFeynman.aiFeedback.masteryGap}
-                    </p>
-                    {savedFeynman.aiFeedback.weaknesses.length > 0 && (
-                      <ul className="list-disc pl-5 text-rose-800 space-y-0.5">
-                        {savedFeynman.aiFeedback.weaknesses.map((w, i) => (
-                          <li key={i}>{w}</li>
-                        ))}
-                      </ul>
+                    <div className="text-slate-700 leading-relaxed">
+                      <strong className="text-slate-900">核心诊断：</strong>
+                      <MarkdownMath content={savedFeynman.aiFeedback.masteryGap} inline className="text-slate-700" />
+                    </div>
+                    {(savedFeynman.aiFeedback.strengths.length > 0 || savedFeynman.aiFeedback.weaknesses.length > 0) && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        {savedFeynman.aiFeedback.strengths.length > 0 && (
+                          <div className="rounded border border-emerald-200/80 bg-emerald-50/40 p-2.5">
+                            <div className="font-semibold text-emerald-900 mb-1">讲透的亮点</div>
+                            <ul className="list-disc pl-4 space-y-1 text-emerald-900/90">
+                              {savedFeynman.aiFeedback.strengths.map((s, i) => (
+                                <li key={i}>
+                                  <MarkdownMath content={s} inline className="text-emerald-900/90" />
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                        {savedFeynman.aiFeedback.weaknesses.length > 0 && (
+                          <div className="rounded border border-rose-200/80 bg-rose-50/40 p-2.5">
+                            <div className="font-semibold text-rose-900 mb-1">逻辑跳跃/待补全</div>
+                            <ul className="list-disc pl-4 space-y-1 text-rose-900/90">
+                              {savedFeynman.aiFeedback.weaknesses.map((w, i) => (
+                                <li key={i}>
+                                  <MarkdownMath content={w} inline className="text-rose-900/90" />
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {savedFeynman.aiFeedback.idealAnswerSummary && (
+                      <div className="rounded border border-slate-200 bg-white p-2.5">
+                        <div className="font-semibold text-slate-800 mb-1">费曼满分表达范本</div>
+                        <MarkdownMath content={savedFeynman.aiFeedback.idealAnswerSummary} compact />
+                      </div>
+                    )}
+                    {savedFeynman.aiFeedback.suggestedNextStep && (
+                      <div className="text-slate-600 leading-relaxed">
+                        <strong className="text-slate-800">下一步巩固：</strong>
+                        <MarkdownMath content={savedFeynman.aiFeedback.suggestedNextStep} inline className="text-slate-600" />
+                      </div>
                     )}
                   </div>
                 )}

@@ -209,7 +209,13 @@ html[data-theme="dark"] svg line[stroke="#E2E8F0"] {
   stroke: #243247 !important;
 }
 
-html[data-theme="dark"] svg text[fill="#64748B"] {
+html[data-theme="dark"] svg line[stroke="#CBD5E1"] {
+  stroke: #334155 !important;
+}
+
+html[data-theme="dark"] svg text[fill="#64748B"],
+html[data-theme="dark"] svg text[fill="#475569"],
+html[data-theme="dark"] svg text[fill="#334155"] {
   fill: #94A3B8 !important;
 }
 

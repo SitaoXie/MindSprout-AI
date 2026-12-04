@@ -7,20 +7,14 @@ export const ch05: Chapter = {
   moduleTitle: '模块二 · 编码、压缩与表示理论',
   code: 'CH 05',
   title: '率失真理论、信息瓶颈与大模型幻觉',
-  subtitle: '有损压缩极限 R(D)、Blahut-Arimoto算法、信息瓶颈 IB 与 LLM 幻觉信息论解释',
+  subtitle: '有损压缩极限 R(D)、反注水定理、Blahut-Arimoto、信息瓶颈 IB 与 LLM 幻觉下界',
   prerequisites: ['ch02', 'ch04'],
-  slides: [
-    {
-      label: 'Lect.05 率失真理论、信息瓶颈与LLM幻觉',
-      pdfPath: '/assets/aistudio/Lect.05-______39c6b23a.pdf',
-      pageHint: '47页 · R(D) / IB / ICML 2026 幻觉界',
-    },
-  ],
+  slides: [],
   units: [
     {
       id: 'ch05-u1',
-      title: '率失真函数 R(D) 与两大经典解析解',
-      subtitle: '容忍失真 $D$ 时，码率最低能压到多少？',
+      title: '率失真函数 R(D)、反注水定理与 Blahut-Arimoto',
+      subtitle: '容忍失真 $D$ 时，码率最低能压到多少？多维高斯如何最优分配比特？',
       difficulty: 2,
       estimatedMinutes: 14,
       oneLiner: '无损压缩的下界是 $H(X)$，允许平均失真 $\\le D$ 时的有损压缩下界是最小互信息 $R(D) = \\min_{\\mathbb{E}d(X,\\hat{X})\\le D} I(X;\\hat{X})$。',
@@ -30,27 +24,64 @@ export const ch05: Chapter = {
 $$R(D) = R_I(D) = \\min_{p(\\hat{x}|x):\\,\\mathbb{E}[d(X,\\hat{X})]\\le D} I(X;\\hat{X})$$
 - **核心性质**：$R(D)$ 非增、下凸；当 $D\\ge D_{\\max} = \\min_{\\hat{x}} \\mathbb{E}[d(X,\\hat{x})]$ 时 $R(D)=0$（只需恒定猜最优常数，无需传输任何比特）；$R(0)\\le H(X)$。
 
-### 2. 两大必考解析解
+### 2. 三大必考解析解（含多维高斯反注水定理）
 - **二元信源 $\\text{Bern}(p)\\,(p\\le 0.5)$ + 汉明失真**：
   $$R(D) = \\begin{cases} h_b(p) - h_b(D), & 0 \\le D \\le p \\\\ 0, & D > p \\end{cases}$$
-- **高斯信源 $\\mathcal{N}(0,\\sigma^2)$ + 平方误差失真**：
+- **单维高斯信源 $\\mathcal{N}(0,\\sigma^2)$ + 平方误差失真**：
   $$R(D) = \\begin{cases} \\frac{1}{2}\\log_2\\frac{\\sigma^2}{D}, & 0 < D \\le \\sigma^2 \\\\ 0, & D > \\sigma^2 \\end{cases}$$
-  （反向信道为 $X = \\hat{X} + Z$，其中 $\\hat{X}\\sim\\mathcal{N}(0,\\sigma^2-D)$ 与 $Z\\sim\\mathcal{N}(0,D)$ 独立！）
+  （反向测试信道：$X = \\hat{X} + Z$，其中 $\\hat{X}\\sim\\mathcal{N}(0,\\sigma^2-D)$ 与 $Z\\sim\\mathcal{N}(0,D)$ 独立！）
+- **多维独立高斯信源的反注水定理（Reverse Water-filling，闭卷大题常客）**：
+  设 $X_i\\sim\\mathcal{N}(0,\\sigma_i^2)\\,(i=1,\\dots,m)$ 相互独立，总失真约束 $\\sum_{i=1}^m D_i \\le D$。存在统一水位 $\\lambda$ 使各分量失真为：
+  $$D_i = \\min(\\lambda, \\sigma_i^2), \\qquad R(D) = \\sum_{i=1}^m \\frac{1}{2}\\log_2\\frac{\\sigma_i^2}{D_i}$$
+  **物理直觉**：能量小到水位以下（$\\sigma_i^2\\le\\lambda$）的微弱分量直接丢弃（给 0 比特，失真等于自身方差），把全部宝贵比特集中用来压缩高方差主分量（正是 PCA / JPEG 丢高频系数的理论根源！）。
 
 ### 3. Blahut-Arimoto 迭代与斜率 $-\\beta$
 拉格朗日目标 $\\mathcal{F} = I(X;\\hat{X}) + \\beta \\mathbb{E}[d(X,\\hat{X})]$，其中 $\\frac{\\delta R}{\\delta D} = -\\beta$，交替迭代：
 $$p_{t+1}(\\hat{x}|x) = \\frac{p_t(\\hat{x})}{Z(x,\\beta)}\\exp\\bigl(-\\beta d(x,\\hat{x})\\bigr), \\quad p_{t+1}(\\hat{x}) = \\sum_x p(x)p_{t+1}(\\hat{x}|x)$$`,
+      widgetId: 'rate-distortion',
+      workedExample: {
+        title: '二维独立高斯信源反注水（Reverse Water-filling）分步求解',
+        question:
+          '设两个独立高斯分量 $X_1\\sim\\mathcal{N}(0, 4)$、$X_2\\sim\\mathcal{N}(0, 1)$，要求总平方误差失真 $D_1 + D_2 \\le D = 1.5$。求反注水水位 $\\lambda$、各自失真 $(D_1, D_2)$ 及最小总码率 $R(1.5)$。',
+        steps: [
+          '先试探两分量都超过水位（$\\lambda < \\min(4,1)=1$）：令 $D_1 = D_2 = \\lambda$，则 $2\\lambda = 1.5 \\implies \\lambda = 0.75$。',
+          '检查合法性：$0.75 < 1 < 4$，两个分量均满足 $\\lambda < \\sigma_i^2$，试探成立！故 $D_1 = 0.75,\\, D_2 = 0.75$。（注：若题目给 $D = 2.5$，则试探 $\\lambda=1.25 > \\sigma_2^2=1$ 失效，此时必须截断 $D_2 = 1$（给 0 bit），余下 $D_1 = 1.5$！）',
+          '代入计算总码率：$R(1.5) = \\frac{1}{2}\\log_2\\frac{4}{0.75} + \\frac{1}{2}\\log_2\\frac{1}{0.75} = \\frac{1}{2}\\log_2\\frac{16}{3} + \\frac{1}{2}\\log_2\\frac{4}{3} = \\frac{1}{2}\\log_2\\frac{64}{9} = 3 - \\log_2 3 \\approx 1.415\\text{ bit}$。',
+        ],
+        takeaway: '反注水考场做题两步法：**先平分试水位 $\\lambda = D/m$ → 若 $\\lambda$ 淹没了某些小方差分量（$\\lambda \\ge \\sigma_j^2$），就把它们锁死在 $D_j = \\sigma_j^2$（0 bit），再用剩余失真预算重新平分其余大方差分量！**',
+      },
+      memoryCards: [
+        {
+          name: '二元信源汉明失真 $R(D)$',
+          formula: '$$R(D) = h_b(p) - h_b(D) \\quad (0\\le D\\le p\\le 0.5)$$',
+          condition: '$D > p$ 时直接恒猜大概率符号，$R(D)=0$',
+        },
+        {
+          name: '高斯平方误差 $R(D)$ 与反向信道',
+          formula: '$$R(D) = \\frac{1}{2}\\log_2\\frac{\\sigma^2}{D} \\quad (0 < D\\le\\sigma^2)$$',
+          condition: '反向测试信道 $X = \\hat{X}+Z$，$\\hat{X}\\perp Z$，$\\text{Var}(Z)=D$',
+        },
+        {
+          name: '多维高斯反注水准则',
+          formula: '$$D_i = \\min(\\lambda,\\, \\sigma_i^2), \\quad \\sum D_i = D$$',
+          condition: '小方差分量直接丢弃给 0 bit，主分量截顶至统一水位 $\\lambda$',
+        },
+        {
+          name: 'Blahut-Arimoto 指数更新与斜率',
+          formula: '$$p(\\hat{x}|x) \\propto p(\\hat{x})e^{-\\beta d(x,\\hat{x})}, \\quad \\beta = -\\frac{\\delta R}{\\delta D}$$',
+          condition: '$\\beta>0$ 为 $R(D)$ 曲线切线斜率的相反数',
+        },
+      ],
       boundaryTraps: [
         '高斯率失真构造中，是把原始信源拆成 $X = \\hat{X} + Z$（**反向测试信道**），而不是把 $\\hat{X}$ 写成 $X+Z$！因为后者方差会大于 $\\sigma^2$，反而增加失真。',
         '注意对偶方向：信道容量是固定转移矩阵 $p(y|x)$ 去**最大化**输入分布 $p(x)$ 的互信息；率失真是固定信源分布 $p(x)$ 去**最小化**条件编码分布 $p(\\hat{x}|x)$ 的互信息。',
       ],
-      feynmanPrompt: '请解释：为什么当高斯信源允许失真 $D \\ge \\sigma^2$ 时率失真函数 $R(D)=0$？并对比信道容量与率失真函数的对偶关系。',
+      feynmanPrompt: '请解释：为什么当高斯信源允许失真 $D \\ge \\sigma^2$ 时率失真函数 $R(D)=0$？并用“反注水”说明为什么图像压缩应该优先丢弃小方差高频分量。',
       feynmanRubric: [
         '说明直接恒定输出均值 $\\hat{X}=0$ 时均方误差恰好为 $\\mathbb{E}[X^2]=\\sigma^2 \\le D$，完全不需要传输任何信息（0 bit）',
-        '指出信道容量 $\\max_{p(x)} I(X;Y)$ 与率失真 $\\min_{p(\\hat{x}|x)} I(X;\\hat{X})$ 在优化变量和优化方向上的对偶',
+        '结合 $D_i=\\min(\\lambda,\\sigma_i^2)$ 说明低于水位的小方差分量给 0 比特，把码率集中分配给大方差分量',
       ],
-      widgetId: 'rate-distortion',
-      tags: ['率失真理论', '有损压缩', 'Blahut-Arimoto'],
+      tags: ['率失真理论', '有损压缩', '反注水定理', 'Blahut-Arimoto'],
     },
     {
       id: 'ch05-u2',
@@ -72,6 +103,34 @@ $$d_{\\text{IB}}(x, \\tilde{x}) = D_{\\text{KL}}\\bigl[p(y|x)\\,\\|\\,p(y|\\tild
 - 只要模型想以固定真阳性率/低假阳性率记住 $|K|$ 条无内在压缩规律的随机事实（如人名生日），所需最小参数存储空间存在**率失真信息下界**：
   $$\\text{Bits} \\ge |K|\\cdot \\min_{\\mu_K,\\mu_N} D_{\\text{KL}}(\\mu_K\\|\\mu_N) + o(|K|)$$
 - 当模型容量不足以无损装下全部长尾随机事实时，信息论最优的有损压缩策略就是输出**高置信度的假阳性（幻觉）**——这解释了为何单靠堆叠预训练或惩罚机制无法在有限容量下根除稀疏事实幻觉。`,
+      workedExample: {
+        title: '判别信息瓶颈极限情形（$\\beta\\to 0$ vs $\\beta\\to\\infty$）与 DPI 边界',
+        question:
+          '在马尔可夫链 $Y \\to X \\to \\tilde{X}$ 下最小化 $\\mathcal{L}=I(\\tilde{X};X)-\\beta I(\\tilde{X};Y)$。请分别分析：(1) $\\beta\\to 0$；(2) $\\beta\\to\\infty$ 时的最优表征特性；(3) 为什么信息平面上任意层的坐标都不可能突破 $I(T;Y) \\le I(X;Y)$？',
+        steps: [
+          '当 $\\beta\\to 0$ 时，目标退化为纯最小化 $I(\\tilde{X};X)$，最优解把所有输入坍缩成单个常数（$\\tilde{X}$ 与 $X$ 独立），此时 $I(\\tilde{X};X)=0,\\, I(\\tilde{X};Y)=0$。',
+          '当 $\\beta\\to\\infty$ 时，预测项权重无穷大，模型几乎不做压缩，直接取恒等映射 $\\tilde{X}=X$（或充分统计量），达到最大预测信息 $I(\\tilde{X};Y)=I(X;Y)$。',
+          '因前向传播构成马尔可夫链 $Y\\to X\\to T_1\\to\\dots\\to T_L$，由数据处理不等式（DPI）必有 $I(T_L;Y)\\le\\dots\\le I(T_1;Y)\\le I(X;Y)$，信息绝不能凭空增长。',
+        ],
+        takeaway: '记住信息瓶颈滑块 $\\beta$ 的两极：$\\beta$ 小 = 极度压缩（欠拟合）；$\\beta$ 大 = 极度保真（易过拟合）；所有点都受 DPI 封顶于 $I(X;Y)$。',
+      },
+      memoryCards: [
+        {
+          name: '信息瓶颈拉格朗日泛函',
+          formula: '$$\\mathcal{L}[p(\\tilde{x}|x)] = I(\\tilde{X};X) - \\beta I(\\tilde{X};Y)$$',
+          condition: '$\\beta$ 越大越重预测、压缩越弱',
+        },
+        {
+          name: 'IB 内生失真函数',
+          formula: '$$d_{\\text{IB}}(x,\\tilde{x}) = D_{\\text{KL}}[p(y|x)\\,\\|\\,p(y|\\tilde{x})]$$',
+          condition: '将 IB 严格纳入率失真框架的桥梁',
+        },
+        {
+          name: '大模型稀疏事实存储下界',
+          formula: '$$\\text{Bits} \\ge |K|\\cdot\\min_{\\mu_K,\\mu_N} D_{\\text{KL}}(\\mu_K\\|\\mu_N) + o(|K|)$$',
+          condition: '容量不足时被迫有损压缩 $\\to$ 高置信假阳性幻觉',
+        },
+      ],
       boundaryTraps: [
         '在信息瓶颈 $\\mathcal{L}=I(\\tilde{X};X)-\\beta I(\\tilde{X};Y)$ 中，$\\beta$ 越大代表越看重预测精度（压缩越弱，接近记忆）；$\\beta\\to 0$ 代表极端压缩（表征坍缩成常数）。',
         '信息论下界说明：对于**可压缩的结构化规律**（如数学定理），大模型无需线性增长的存储；但对于**不可压缩的任意稀疏事实**（如随机生日），容量不足必然触发率失真权衡下的幻觉。',
@@ -164,6 +223,25 @@ $$d_{\\text{IB}}(x, \\tilde{x}) = D_{\\text{KL}}\\bigl[p(y|x)\\,\\|\\,p(y|\\tild
       ],
       hint: '分三点作答：BA 公式看指数权重与斜率，IB 看两阶段互信息，幻觉看容量下界与有损压缩。',
       tags: ['Blahut-Arimoto', '信息瓶颈', '大模型幻觉'],
+    },
+    {
+      id: 'ch05-ex5',
+      chapterId: 'ch05',
+      unitId: 'ch05-u1',
+      type: 'calculation',
+      difficulty: 3,
+      title: '【闭卷易考】三维独立高斯信源的反注水码率分配',
+      prompt:
+        '设有 3 个相互独立的零均值高斯分量，方差分别为 $\\sigma_1^2 = 8,\\, \\sigma_2^2 = 2,\\, \\sigma_3^2 = 0.5$。采用总平方误差失真 $D = D_1 + D_2 + D_3 = 2.5$。\n请用反注水定理求出各分量分配到的失真 $(D_1, D_2, D_3)$ 与总最小编码速率 $R(2.5)$（单位：bit）。',
+      referenceAnswer:
+        '1. **试探水位**：若三者均未淹没，$\\lambda = 2.5/3 \\approx 0.833 > \\sigma_3^2 = 0.5$，说明第 3 分量被水位淹没！\n2. **截断第 3 分量**：令 $D_3 = \\sigma_3^2 = 0.5$（分配 $R_3 = 0$ bit），剩余失真预算 $2.5 - 0.5 = 2.0$ 平分给前两分量得水位 $\\lambda = 2.0/2 = 1.0$。\n3. **验证合法性**：$\\lambda = 1.0 < \\sigma_2^2 = 2 < \\sigma_1^2 = 8$，完全合法！故 $(D_1, D_2, D_3) = (1,\\, 1,\\, 0.5)$。\n4. **总码率**：\n$$R(2.5) = \\frac{1}{2}\\log_2\\frac{8}{1} + \\frac{1}{2}\\log_2\\frac{2}{1} + 0 = 1.5 + 0.5 = 2\\text{ bit}$$',
+      rubricPoints: [
+        '识别出 $\\sigma_3^2 = 0.5$ 低于水位并令 $D_3 = 0.5$（0 bit）',
+        '算出剩余两分量水位 $\\lambda = 1$ 与 $(D_1, D_2, D_3) = (1, 1, 0.5)$',
+        '算出总码率 $R(2.5) = 2$ bit',
+      ],
+      hint: '先用 $2.5/3$ 试水位，发现超过 $0.5$ 后立刻舍弃第 3 个分量再重算水位！',
+      tags: ['反注水定理', '率失真理论', '高斯信源'],
     },
   ],
 };

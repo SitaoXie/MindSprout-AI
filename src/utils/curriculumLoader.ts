@@ -49,6 +49,37 @@ export function validateCustomChapter(raw: unknown, existingCount: number): Vali
       const diffRaw = Number(item.difficulty ?? 2);
       const difficulty: 1 | 2 | 3 = diffRaw <= 1 ? 1 : diffRaw >= 3 ? 3 : 2;
 
+      const rawExample = item.workedExample as Record<string, unknown> | undefined;
+      const workedExample =
+        rawExample &&
+        typeof rawExample === 'object' &&
+        typeof rawExample.question === 'string' &&
+        Array.isArray(rawExample.steps) &&
+        rawExample.steps.length > 0
+          ? {
+              title: typeof rawExample.title === 'string' ? rawExample.title.trim() : '示范例题',
+              question: rawExample.question.trim(),
+              steps: rawExample.steps.map(String).filter(Boolean),
+              takeaway:
+                typeof rawExample.takeaway === 'string'
+                  ? rawExample.takeaway.trim()
+                  : '先写核心定义，再按条件逐步化简。',
+            }
+          : undefined;
+
+      const memoryCards = Array.isArray(item.memoryCards)
+        ? item.memoryCards
+            .filter(
+              (c): c is { name: string; formula: string; condition?: string } =>
+                Boolean(c && typeof c === 'object' && typeof (c as Record<string, unknown>).name === 'string' && typeof (c as Record<string, unknown>).formula === 'string')
+            )
+            .map((c) => ({
+              name: c.name.trim(),
+              formula: c.formula.trim(),
+              condition: typeof c.condition === 'string' ? c.condition.trim() : undefined,
+            }))
+        : undefined;
+
       normalizedUnits.push({
         id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `${id}-u${idx + 1}`,
         title: uTitle,
@@ -61,6 +92,8 @@ export function validateCustomChapter(raw: unknown, existingCount: number): Vali
             ? item.intuition.trim()
             : '请结合实际物理/信息系统理解本节核心思想。',
         formalContent,
+        workedExample,
+        memoryCards: memoryCards && memoryCards.length > 0 ? memoryCards : undefined,
         boundaryTraps: Array.isArray(item.boundaryTraps)
           ? item.boundaryTraps.map(String).filter(Boolean)
           : [],
@@ -168,8 +201,8 @@ export function getCustomChapterTemplate(): string {
   const sample = {
     id: 'ch09-sampling-kalman',
     order: 9,
-    code: 'CH 09',
-    moduleTitle: '模块四 · 自定义扩展单元',
+    code: 'U09',
+    moduleTitle: '阶段四 · 自定义扩展单元',
     title: '抽样定理与离散傅里叶变换（模板示例）',
     subtitle: 'Nyquist-Shannon 采样定理、混叠效应与 DFT/FFT 核心直觉',
     prerequisites: ['ch08'],
@@ -177,13 +210,34 @@ export function getCustomChapterTemplate(): string {
       {
         id: 'ch09-u1',
         title: '奈奎斯特-香农采样定理与混叠边界',
-        subtitle: '连续信号无失真离散化的临界采样率',
+        subtitle: '连续信号无失真离散化的临界采样率 $f_s > 2B$',
         difficulty: 2,
         estimatedMinutes: 12,
         oneLiner: '当采样频率满足 $f_s > 2 f_{\\max}$ 时，带限信号可由离散样点通过 $\\text{sinc}$ 插值完全无损重构。',
         intuition: '时域抽样等价于频域周期延拓；若采样不够密，频谱拷贝彼此重叠（混叠），高频信息就会伪装成低频且不可逆。',
         formalContent:
           '设连续信号 $x(t)$ 频带受限于 $|f| \\le B$，以周期 $T_s = 1/f_s$ 均匀采样，若 $f_s > 2B$，则有香农插值重构公式：\n\n$$x(t) = \\sum_{n=-\\infty}^{\\infty} x(nT_s) \\,\\text{sinc}\\!\\left(\\frac{t - nT_s}{T_s}\\right)$$\n\n其中临界频率 $f_N = 2B$ 称为 **Nyquist 率**。',
+        workedExample: {
+          title: '快速判断采样频率是否混叠及折返频率',
+          question: '实信号 $x(t)=\\cos(600\\pi t)$ 以 $f_s = 500\\text{ Hz}$ 采样，是否满足无混叠条件？重构后的表观频率是多少？',
+          steps: [
+            '由 $\\omega = 2\\pi f_0 = 600\\pi$ 得原始频率 $f_0 = 300\\text{ Hz}$，奈奎斯特率 $f_N = 2 f_0 = 600\\text{ Hz}$。',
+            '因 $f_s = 500 < 600\\text{ Hz}$，发生混叠；频谱拷贝搬移至 $|f_0 - f_s| = |300 - 500| = 200\\text{ Hz}$。',
+          ],
+          takeaway: '先由 $\\omega = 2\\pi f$ 换算真实频率，再检查是否超过折叠频率 $f_s/2$。',
+        },
+        memoryCards: [
+          {
+            name: '奈奎斯特无混叠条件',
+            formula: '$$f_s > 2 f_{\\max} = 2B$$',
+            condition: '严格带限信号；等于 $2B$ 可能采在全零相位',
+          },
+          {
+            name: '理想 $\\text{sinc}$ 重构公式',
+            formula: '$$x(t) = \\sum_{n=-\\infty}^{\\infty} x(nT_s)\\,\\text{sinc}\\!\\left(\\frac{t - nT_s}{T_s}\\right)$$',
+            condition: '对应频域理想低通滤波器截断',
+          },
+        ],
         boundaryTraps: [
           '严格带限信号在时域必然无限长；实际工程中必须先过抗混叠低通滤波器。',
           '等于 $2B$ 时在特定相位（如 $\\sin(2\\pi B t)$ 恰好采在零点）会丢失全部信息，因此需严格大于 $2B$。',

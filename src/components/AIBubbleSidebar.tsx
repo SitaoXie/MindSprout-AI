@@ -1,9 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpRight,
   Bot,
   ChevronDown,
   ChevronRight,
+  FolderOpen,
+  History,
+  ImagePlus,
   Link2,
+  MessageSquarePlus,
   Send,
   Settings2,
   Sparkles,
@@ -11,7 +16,15 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { AIConfig, AIMessage, AIStyleId, ThinkingEffort } from '../types/learning';
+import type {
+  AIChatSession,
+  AIConfig,
+  AIMessage,
+  AIStyleId,
+  Chapter,
+  ImageAttachment,
+  ThinkingEffort,
+} from '../types/learning';
 import {
   AI_STYLES,
   buildThinkingDemoMessage,
@@ -21,9 +34,28 @@ import {
   streamAIChat,
   THINKING_EFFORT_OPTIONS,
 } from '../utils/aiClient';
+import {
+  DEFAULT_CHAT_UNIT_META,
+  deleteChatSession,
+  formatShortTimestamp,
+  getLatestSessionForUnit,
+  groupSessionsByChapter,
+  updateSessionMessages,
+  type ChatUnitMeta,
+} from '../utils/chatHistory';
+import {
+  extractClipboardImageFiles,
+  MAX_IMAGE_ATTACHMENTS,
+  processImageFiles,
+} from '../utils/imageInput';
+import { loadAIChatSessions, saveAIChatSessions } from '../utils/storage';
 import { MarkdownMath } from './MarkdownMath';
 
 export interface ActiveAIContext {
+  chapterId: string;
+  chapterCode: string;
+  unitId: string;
+  unitTitle: string;
   label: string;
   content: string;
 }
@@ -35,6 +67,8 @@ interface AIBubbleSidebarProps {
   onChangeThinkingEffort: (effort: ThinkingEffort) => void;
   onOpenConfig: () => void;
   activeContext: ActiveAIContext | null;
+  chapters: Chapter[];
+  onJumpToUnit?: (chapterId: string, unitId: string) => void;
   pendingPrompt: { prompt: string; contextLabel?: string; nonce: number } | null;
 }
 
@@ -48,10 +82,11 @@ const QUICK_PROMPTS = [
 /**
  * Paper-Workbench inspired Floating AI Bubble + Collapsible Right-Hand AI Sidebar.
  * Features:
+ * - Locally persisted conversation history grouped by chapter/unit (localStorage)
  * - Expandable Thinking / Reasoning accordion (<think> / reasoning_content)
- * - 4 selectable pedagogical styles
- * - Context attachment toggle
- * - 100% client-side browser-originated requests
+ * - Multimodal image input (upload, Ctrl+V paste, drag-drop)
+ * - 4 selectable pedagogical styles + context attachment toggle
+ * - 100% client-side browser-originated requests (with optional same-origin proxy fallback)
  */
 export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
   open,
@@ -60,22 +95,103 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
   onChangeThinkingEffort,
   onOpenConfig,
   activeContext,
+  chapters,
+  onJumpToUnit,
   pendingPrompt,
 }) => {
+  const currentUnitMeta: ChatUnitMeta = useMemo(
+    () =>
+      activeContext
+        ? {
+            chapterId: activeContext.chapterId,
+            chapterCode: activeContext.chapterCode,
+            unitId: activeContext.unitId,
+            unitTitle: activeContext.unitTitle,
+          }
+        : DEFAULT_CHAT_UNIT_META,
+    [activeContext],
+  );
+
   const [styleId, setStyleId] = useState<AIStyleId>('pragmatic');
   const [attachContext, setAttachContext] = useState(true);
-  const [messages, setMessages] = useState<AIMessage[]>([]);
+  const [sessions, setSessions] = useState<AIChatSession[]>(() => loadAIChatSessions());
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
+    const initial = loadAIChatSessions();
+    if (!activeContext) return initial[0]?.id ?? null;
+    return getLatestSessionForUnit(initial, activeContext.chapterId, activeContext.unitId)?.id ?? null;
+  });
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyScope, setHistoryScope] = useState<'all' | 'current'>('all');
+  const [collapsedChapterIds, setCollapsedChapterIds] = useState<Record<string, boolean>>({});
+
   const [input, setInput] = useState('');
+  const [attachedImages, setAttachedImages] = useState<ImageAttachment[]>([]);
+  const [imageWarning, setImageWarning] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [expandedThinkingIds, setExpandedThinkingIds] = useState<Record<string, boolean>>({});
 
   const abortRef = useRef<AbortController | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastNonceRef = useRef<number>(0);
+  const prevUnitKeyRef = useRef<string>(`${currentUnitMeta.chapterId}:${currentUnitMeta.unitId}`);
+
+  const activeSession = useMemo(
+    () => (activeSessionId ? sessions.find((s) => s.id === activeSessionId) ?? null : null),
+    [sessions, activeSessionId],
+  );
+
+  const messages = useMemo(() => activeSession?.messages ?? [], [activeSession]);
+
+  const savedSessions = useMemo(
+    () => sessions.filter((s) => s.messages.length > 0),
+    [sessions],
+  );
+
+  const currentChapterSavedSessions = useMemo(
+    () => savedSessions.filter((s) => s.chapterId === currentUnitMeta.chapterId),
+    [savedSessions, currentUnitMeta.chapterId],
+  );
+
+  const groupedHistory = useMemo(() => {
+    const source = historyScope === 'current' ? currentChapterSavedSessions : savedSessions;
+    return groupSessionsByChapter(source, chapters);
+  }, [historyScope, currentChapterSavedSessions, savedSessions, chapters]);
+
+  const isViewingOtherUnit = Boolean(
+    activeSession &&
+      activeContext &&
+      (activeSession.chapterId !== activeContext.chapterId || activeSession.unitId !== activeContext.unitId),
+  );
+
+  // Persist locally whenever sessions change outside of high-frequency streaming ticks
+  useEffect(() => {
+    if (!streaming) {
+      saveAIChatSessions(sessions);
+    }
+  }, [sessions, streaming]);
+
+  // Automatically switch active conversation when user switches study unit in main workspace
+  useEffect(() => {
+    const nextUnitKey = `${currentUnitMeta.chapterId}:${currentUnitMeta.unitId}`;
+    if (nextUnitKey === prevUnitKeyRef.current) return;
+    prevUnitKeyRef.current = nextUnitKey;
+
+    if (streaming) return;
+    const matched = getLatestSessionForUnit(
+      sessions,
+      currentUnitMeta.chapterId,
+      currentUnitMeta.unitId,
+    );
+    setActiveSessionId(matched?.id ?? null);
+  }, [currentUnitMeta.chapterId, currentUnitMeta.unitId, sessions, streaming]);
 
   useEffect(() => {
-    listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, open]);
+    if (!historyOpen) {
+      listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages, open, historyOpen]);
 
   // Keyboard shortcut Cmd/Ctrl + K to toggle AI drawer
   useEffect(() => {
@@ -94,7 +210,10 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
     if (pendingPrompt && pendingPrompt.nonce !== lastNonceRef.current) {
       lastNonceRef.current = pendingPrompt.nonce;
       onToggle(true);
-      void sendMessage(pendingPrompt.prompt, pendingPrompt.contextLabel);
+      setHistoryOpen(false);
+      void sendMessage(pendingPrompt.prompt, pendingPrompt.contextLabel, {
+        forceCurrentUnit: true,
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingPrompt]);
@@ -112,45 +231,148 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
     setStreaming(false);
   };
 
-  const sendMessage = async (rawText?: string, overrideContextLabel?: string) => {
-    const text = (rawText ?? input).trim();
-    if (!text || streaming) return;
+  const handleAddFiles = async (files: FileList | File[]) => {
+    setImageWarning(null);
+    const { attachments, warning } = await processImageFiles(files, attachedImages.length);
+    if (warning) setImageWarning(warning);
+    if (attachments.length > 0) {
+      setAttachedImages((prev) => [...prev, ...attachments].slice(0, MAX_IMAGE_ATTACHMENTS));
+    }
+  };
+
+  const removeAttachedImage = (id: string) => {
+    setAttachedImages((prev) => prev.filter((img) => img.id !== id));
+    setImageWarning(null);
+  };
+
+  const handleStartNewSession = () => {
+    if (streaming) return;
+    setActiveSessionId(null);
+    setHistoryOpen(false);
+  };
+
+  const handleReturnToCurrentUnit = () => {
+    const matched = getLatestSessionForUnit(
+      sessions,
+      currentUnitMeta.chapterId,
+      currentUnitMeta.unitId,
+    );
+    setActiveSessionId(matched?.id ?? null);
+    setHistoryOpen(false);
+  };
+
+  const handleDeleteSession = (sessionId: string) => {
+    if (streaming && activeSessionId === sessionId) {
+      stopStreaming();
+    }
+    setSessions((prev) => deleteChatSession(prev, sessionId));
+    if (activeSessionId === sessionId) {
+      const remaining = deleteChatSession(sessions, sessionId);
+      const nextMatch = getLatestSessionForUnit(
+        remaining,
+        currentUnitMeta.chapterId,
+        currentUnitMeta.unitId,
+      );
+      setActiveSessionId(nextMatch?.id ?? null);
+    }
+  };
+
+  const sendMessage = async (
+    rawText?: string,
+    overrideContextLabel?: string,
+    opts?: { forceCurrentUnit?: boolean },
+  ) => {
+    const imgsToSend = rawText ? [] : attachedImages;
+    const rawTrimmed = (rawText ?? input).trim();
+    if ((!rawTrimmed && imgsToSend.length === 0) || streaming) return;
+    const text = rawTrimmed || '请识别并分析附带图片中的公式、题目或推导步骤。';
+
+    const now = Date.now();
+
+    // Resolve which session receives this turn
+    let targetSession: AIChatSession | null = activeSession;
+    if (
+      opts?.forceCurrentUnit &&
+      targetSession &&
+      (targetSession.chapterId !== currentUnitMeta.chapterId ||
+        targetSession.unitId !== currentUnitMeta.unitId)
+    ) {
+      targetSession =
+        getLatestSessionForUnit(sessions, currentUnitMeta.chapterId, currentUnitMeta.unitId) ?? null;
+    }
+
+    const targetSessionId =
+      targetSession?.id ?? `chat-${now}-${Math.random().toString(36).slice(2, 7)}`;
+    const targetMeta: ChatUnitMeta = targetSession
+      ? {
+          chapterId: targetSession.chapterId,
+          chapterCode: targetSession.chapterCode,
+          unitId: targetSession.unitId,
+          unitTitle: targetSession.unitTitle,
+        }
+      : currentUnitMeta;
+
+    const priorMessages = targetSession?.messages ?? [];
+
+    setActiveSessionId(targetSessionId);
+    setHistoryOpen(false);
 
     const userMsg: AIMessage = {
-      id: `u-${Date.now()}`,
+      id: `u-${now}`,
       role: 'user',
       content: text,
+      images: imgsToSend.length > 0 ? imgsToSend : undefined,
       style: styleId,
       contextLabel: overrideContextLabel ?? (attachContext ? activeContext?.label : undefined),
-      timestamp: Date.now(),
+      timestamp: now,
     };
 
-    const assistantId = `a-${Date.now() + 1}`;
+    const assistantId = `a-${now + 1}`;
     const placeholderAssistant: AIMessage = {
       id: assistantId,
       role: 'assistant',
       content: '',
       thinking: '',
       style: styleId,
-      timestamp: Date.now(),
+      timestamp: now + 1,
       isStreaming: true,
     };
 
-    if (!rawText) setInput('');
-    setMessages((prev) => [...prev, userMsg, placeholderAssistant]);
+    if (!rawText) {
+      setInput('');
+      setAttachedImages([]);
+      setImageWarning(null);
+    }
+
+    setSessions((prev) =>
+      updateSessionMessages(
+        prev,
+        targetSessionId,
+        targetMeta,
+        (prevMsgs) => [...prevMsgs, userMsg, placeholderAssistant],
+        now,
+      ),
+    );
 
     if (!isAIConfigReady(aiConfig)) {
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantId
-            ? {
-                ...m,
-                isStreaming: false,
-                isError: true,
-                content:
-                  '当前尚未配置可用的本地模型或 API Key。请点击右上角 **「配置接口」** 填入 Ollama / DeepSeek / OpenAI / Gemini 信息（请求完全从你的浏览器本地直连）。',
-              }
-            : m,
+      setSessions((prev) =>
+        updateSessionMessages(
+          prev,
+          targetSessionId,
+          targetMeta,
+          (prevMsgs) =>
+            prevMsgs.map((m) =>
+              m.id === assistantId
+                ? {
+                    ...m,
+                    isStreaming: false,
+                    isError: true,
+                    content:
+                      '当前尚未配置可用的本地模型或 API Key。请点击右上角 **「配置接口」** 填入 Ollama / DeepSeek / OpenAI / Gemini 信息（请求优先从你的浏览器本地直连）。',
+                  }
+                : m,
+            ),
+          Date.now(),
         ),
       );
       return;
@@ -167,13 +389,20 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
         ? `\n\n【当前学习上下文：${activeContext.label}】\n${activeContext.content.slice(0, 2600)}`
         : '';
 
-    const historyMessages = messages
-      .filter((m) => !m.isError && !m.id.startsWith('demo-'))
-      .slice(-8)
-      .map((m) => ({
-        role: m.role,
-        content: m.content,
-      }));
+    const historyPool = priorMessages.filter((m) => !m.isError && !m.id.startsWith('demo-')).slice(-8);
+    let keptImageHistoryCount = 0;
+    const historyMessages = [...historyPool]
+      .reverse()
+      .map((m) => {
+        const keepImgs = m.role === 'user' && m.images && m.images.length > 0 && keptImageHistoryCount < 1;
+        if (keepImgs) keptImageHistoryCount += 1;
+        return {
+          role: m.role,
+          content: m.content,
+          images: keepImgs ? m.images : undefined,
+        };
+      })
+      .reverse();
 
     try {
       await streamAIChat(
@@ -181,35 +410,49 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
         [
           { role: 'system', content: styleMeta.systemPrompt + contextBlock },
           ...historyMessages,
-          { role: 'user', content: text },
+          { role: 'user', content: text, images: imgsToSend.length > 0 ? imgsToSend : undefined },
         ],
         {
           signal: controller.signal,
           onUpdate: (partial) => {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      content: partial.content,
-                      thinking: partial.thinking,
-                    }
-                  : m,
+            setSessions((prev) =>
+              updateSessionMessages(
+                prev,
+                targetSessionId,
+                targetMeta,
+                (prevMsgs) =>
+                  prevMsgs.map((m) =>
+                    m.id === assistantId
+                      ? {
+                          ...m,
+                          content: partial.content,
+                          thinking: partial.thinking,
+                        }
+                      : m,
+                  ),
+                Date.now(),
               ),
             );
           },
         },
       );
 
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantId
-            ? {
-                ...m,
-                isStreaming: false,
-                durationMs: Date.now() - startTs,
-              }
-            : m,
+      setSessions((prev) =>
+        updateSessionMessages(
+          prev,
+          targetSessionId,
+          targetMeta,
+          (prevMsgs) =>
+            prevMsgs.map((m) =>
+              m.id === assistantId
+                ? {
+                    ...m,
+                    isStreaming: false,
+                    durationMs: Date.now() - startTs,
+                  }
+                : m,
+            ),
+          Date.now(),
         ),
       );
     } catch (err) {
@@ -220,16 +463,23 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
           ? err.message
           : '请求失败，请检查网络或本地模型 CORS 配置。';
 
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantId
-            ? {
-                ...m,
-                isStreaming: false,
-                isError: !isAbort,
-                content: m.content || errMsg,
-              }
-            : m,
+      setSessions((prev) =>
+        updateSessionMessages(
+          prev,
+          targetSessionId,
+          targetMeta,
+          (prevMsgs) =>
+            prevMsgs.map((m) =>
+              m.id === assistantId
+                ? {
+                    ...m,
+                    isStreaming: false,
+                    isError: !isAbort,
+                    content: m.content || errMsg,
+                  }
+                : m,
+            ),
+          Date.now(),
         ),
       );
     } finally {
@@ -239,9 +489,36 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
   };
 
   const handleInsertThinkingDemo = () => {
+    const now = Date.now();
     const demo = buildThinkingDemoMessage(activeContext?.label ?? '信息熵与KL散度');
-    setMessages((prev) => [...prev, demo]);
-    setExpandedThinkingIds((prev) => ({ ...prev, [demo.id]: true }));
+    const targetSessionId =
+      activeSession?.id ?? `chat-${now}-${Math.random().toString(36).slice(2, 7)}`;
+    const targetMeta = activeSession
+      ? {
+          chapterId: activeSession.chapterId,
+          chapterCode: activeSession.chapterCode,
+          unitId: activeSession.unitId,
+          unitTitle: activeSession.unitTitle,
+        }
+      : currentUnitMeta;
+
+    setActiveSessionId(targetSessionId);
+    setSessions((prev) =>
+      updateSessionMessages(
+        prev,
+        targetSessionId,
+        targetMeta,
+        (prevMsgs) => [
+          ...prevMsgs,
+          {
+            ...demo,
+            id: `${demo.id}-${now}`,
+          },
+        ],
+        now,
+      ),
+    );
+    setExpandedThinkingIds((prev) => ({ ...prev, [`${demo.id}-${now}`]: true }));
   };
 
   const activeStyle = getStyleMeta(styleId);
@@ -270,7 +547,7 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
         }`}
       >
         {/* Sidebar Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 bg-slate-50/80">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 bg-slate-50/80">
           <div className="flex items-center gap-2 min-w-0">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-900 text-white">
               <Bot className="h-4 w-4" />
@@ -283,23 +560,48 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((v) => !v)}
+              aria-pressed={historyOpen}
+              title="按单元查看本地保存的对话历史"
+              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                historyOpen
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+              }`}
+            >
+              <History className="h-3.5 w-3.5" />
+              <span>历史</span>
+              {savedSessions.length > 0 && (
+                <span
+                  className={`font-mono text-[10px] tabular-nums ${
+                    historyOpen ? 'text-sky-300' : 'text-slate-400'
+                  }`}
+                >
+                  {savedSessions.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleStartNewSession}
+              disabled={streaming}
+              title="在当前单元开启新对话"
+              aria-label="开启新对话"
+              className="rounded p-1.5 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-40 cursor-pointer"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+            </button>
             <button
               type="button"
               onClick={onOpenConfig}
               title="配置本地模型或 API 接口"
-              className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 cursor-pointer"
+              aria-label="配置 AI 接口"
+              className="rounded p-1.5 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 cursor-pointer"
             >
               <Settings2 className="h-3.5 w-3.5" />
-              配置
-            </button>
-            <button
-              type="button"
-              onClick={() => setMessages([])}
-              title="清空当前对话"
-              className="rounded p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 cursor-pointer"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
@@ -312,216 +614,528 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
           </div>
         </div>
 
-        {/* Style Switcher + Context Bar */}
-        <div className="border-b border-slate-200 px-4 py-2.5 space-y-2 bg-white">
-          <div className="grid grid-cols-4 gap-1">
-            {AI_STYLES.map((style) => {
-              const active = style.id === styleId;
-              return (
-                <button
-                  key={style.id}
-                  type="button"
-                  onClick={() => setStyleId(style.id)}
-                  title={style.shortDesc}
-                  className={`rounded px-2 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-sky-700 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900'
-                  }`}
-                >
-                  {style.label}
-                </button>
-              );
-            })}
-          </div>
-          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-            <span className="truncate">{activeStyle.shortDesc}</span>
-            {activeContext && (
-              <label className="inline-flex items-center gap-1.5 shrink-0 cursor-pointer text-slate-700 font-medium">
-                <input
-                  type="checkbox"
-                  checked={attachContext}
-                  onChange={(e) => setAttachContext(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-sky-700 rounded"
-                />
-                <Link2 className="h-3 w-3 text-sky-700" />
-                附带当前节
-              </label>
-            )}
-          </div>
-          {/* Quick Thinking Effort Strip */}
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <span className="text-[11px] font-medium text-slate-500 shrink-0">思考力度：</span>
-            <div className="flex items-center gap-1" role="group" aria-label="侧栏思考力度快捷切换">
-              {THINKING_EFFORT_OPTIONS.map((opt) => {
-                const active = aiConfig.thinkingEffort === opt.id;
+        {/* Style Switcher + Context Bar (Hidden while browsing history archive) */}
+        {!historyOpen && (
+          <div className="border-b border-slate-200 px-4 py-2.5 space-y-2 bg-white">
+            <div className="grid grid-cols-4 gap-1">
+              {AI_STYLES.map((style) => {
+                const active = style.id === styleId;
                 return (
                   <button
-                    key={opt.id}
+                    key={style.id}
                     type="button"
-                    title={opt.desc}
-                    onClick={() => onChangeThinkingEffort(opt.id)}
-                    className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                    onClick={() => setStyleId(style.id)}
+                    title={style.shortDesc}
+                    className={`rounded px-2 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                       active
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
+                        ? 'bg-sky-700 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900'
                     }`}
                   >
-                    {opt.shortLabel}
+                    {style.label}
                   </button>
                 );
               })}
             </div>
-          </div>
-        </div>
-
-        {/* Message List */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 bg-[#F8FAFC]">
-          {messages.length === 0 ? (
-            <div className="space-y-4 pt-2">
-              <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
-                <div className="text-xs font-semibold text-slate-900">
-                  当前挂载：{activeContext?.label ?? '全局课程上下文'}
-                </div>
-                <p className="text-xs leading-relaxed text-slate-600">
-                  支持直接连接本机 Ollama / LM Studio 或 DeepSeek / Gemini API。模型输出的{' '}
-                  <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">&lt;think&gt;</code> 与{' '}
-                  <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">reasoning_content</code> 会自动折叠为可展开的思考面板。
-                </p>
-                <div className="pt-1 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={handleInsertThinkingDemo}
-                    className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-sky-400 hover:text-sky-800 cursor-pointer"
-                  >
-                    预览思考链折叠效果
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onOpenConfig}
-                    className="rounded border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-800 hover:bg-sky-100 cursor-pointer"
-                  >
-                    配置本地模型 / API
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-0.5">
-                  认知边界快捷追问
-                </div>
-                <div className="grid grid-cols-1 gap-1.5">
-                  {QUICK_PROMPTS.map((qp) => (
+            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+              <span className="truncate">{activeStyle.shortDesc}</span>
+              {activeContext && (
+                <label className="inline-flex items-center gap-1.5 shrink-0 cursor-pointer text-slate-700 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={attachContext}
+                    onChange={(e) => setAttachContext(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-sky-700 rounded"
+                  />
+                  <Link2 className="h-3 w-3 text-sky-700" />
+                  附带当前节
+                </label>
+              )}
+            </div>
+            {/* Quick Thinking Effort Strip */}
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <span className="text-[11px] font-medium text-slate-500 shrink-0">思考力度：</span>
+              <div className="flex items-center gap-1" role="group" aria-label="侧栏思考力度快捷切换">
+                {THINKING_EFFORT_OPTIONS.map((opt) => {
+                  const active = aiConfig.thinkingEffort === opt.id;
+                  return (
                     <button
-                      key={qp.label}
+                      key={opt.id}
                       type="button"
-                      onClick={() => void sendMessage(qp.text)}
-                      className="rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-xs text-slate-700 hover:border-sky-400 hover:text-sky-900 transition-colors cursor-pointer"
+                      title={opt.desc}
+                      onClick={() => onChangeThinkingEffort(opt.id)}
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
+                      }`}
                     >
-                      <span className="font-semibold text-slate-900">{qp.label}</span>
-                      <span className="block text-[11px] text-slate-500 mt-0.5 line-clamp-1">{qp.text}</span>
+                      {opt.shortLabel}
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
             </div>
-          ) : (
-            messages.map((msg) => {
-              const isUser = msg.role === 'user';
-              const isThinkOpen = expandedThinkingIds[msg.id] ?? aiConfig.showThinkingByDefault;
+          </div>
+        )}
 
-              return (
-                <div key={msg.id} className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
-                  {msg.contextLabel && isUser && (
-                    <span className="mb-1 text-[10px] text-slate-400">上下文：{msg.contextLabel}</span>
-                  )}
-                  <div
-                    className={`max-w-[92%] rounded-lg px-3.5 py-2.5 text-sm ${
-                      isUser
-                        ? 'bg-slate-900 text-white'
-                        : msg.isError
-                          ? 'border border-rose-200 bg-rose-50 text-rose-900 w-full'
-                          : 'border border-slate-200 bg-white text-slate-800 w-full'
-                    }`}
-                  >
-                    {/* Collapsible Thinking / Reasoning Accordion */}
-                    {!isUser && msg.thinking && (
-                      <div className="mb-2.5 rounded border border-slate-200/90 bg-slate-50/80 overflow-hidden">
-                        <button
-                          type="button"
-                          aria-expanded={isThinkOpen}
-                          onClick={() => toggleThinking(msg.id)}
-                          className="flex w-full items-center justify-between px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-                        >
-                          <span className="inline-flex items-center gap-1">
-                            {isThinkOpen ? (
-                              <ChevronDown className="h-3.5 w-3.5" />
-                            ) : (
-                              <ChevronRight className="h-3.5 w-3.5" />
-                            )}
-                            思考过程（Thinking · {msg.thinking.length} 字）
-                          </span>
-                          <span className="font-mono text-[10px] text-slate-400">
-                            {msg.isStreaming ? '推理中...' : msg.durationMs ? `${(msg.durationMs / 1000).toFixed(1)}s` : '已折叠'}
-                          </span>
-                        </button>
-                        {isThinkOpen && (
-                          <div className="border-t border-slate-200/70 px-3 pt-2 pb-3 text-xs text-slate-600 bg-slate-50 max-h-72 overflow-y-auto">
-                            <MarkdownMath content={msg.thinking} compact />
-                          </div>
-                        )}
-                      </div>
-                    )}
+        {/* Active Session Context Strip (Shows unit tag + delete current conversation or back-to-unit button) */}
+        {!historyOpen && activeSession && messages.length > 0 && (
+          <div
+            className={`flex items-center justify-between gap-2 border-b px-4 py-1.5 text-[11px] ${
+              isViewingOtherUnit
+                ? 'border-amber-200 bg-amber-50/70 text-amber-900'
+                : 'border-slate-200/80 bg-slate-50/90 text-slate-600'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-mono font-semibold text-sky-800 shrink-0">
+                {activeSession.chapterCode}
+              </span>
+              <span className="truncate">{activeSession.title}</span>
+              <span className="text-slate-400 shrink-0">· 已本地保存</span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isViewingOtherUnit && onJumpToUnit && (
+                <button
+                  type="button"
+                  onClick={() => onJumpToUnit(activeSession.chapterId, activeSession.unitId)}
+                  className="inline-flex items-center gap-0.5 font-medium text-sky-800 hover:underline cursor-pointer"
+                >
+                  跳转单元
+                  <ArrowUpRight className="h-3 w-3" />
+                </button>
+              )}
+              {isViewingOtherUnit && (
+                <button
+                  type="button"
+                  onClick={handleReturnToCurrentUnit}
+                  className="font-medium text-amber-900 hover:underline cursor-pointer"
+                >
+                  回当前节
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleDeleteSession(activeSession.id)}
+                title="删除当前对话记录"
+                aria-label="删除当前对话记录"
+                className="rounded p-1 text-slate-400 hover:bg-slate-200/70 hover:text-rose-700 cursor-pointer"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+        )}
 
-                    {isUser ? (
-                      <div className="whitespace-pre-wrap text-[13px] leading-relaxed">{msg.content}</div>
-                    ) : msg.content ? (
-                      <MarkdownMath content={msg.content} compact />
-                    ) : (
-                      <div className="text-xs text-slate-400 py-1">
-                        {msg.thinking ? '思考中，即将输出正式解答...' : '正在建立本地直连...'}
-                      </div>
+        {/* Main Body: Either Per-Unit History Panel OR Active Conversation */}
+        {historyOpen ? (
+          <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 bg-[#F8FAFC]">
+            {/* History Scope Filter Bar */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setHistoryScope('all')}
+                  className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                    historyScope === 'all'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  全部单元 ({savedSessions.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHistoryScope('current')}
+                  className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                    historyScope === 'current'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  当前 {currentUnitMeta.chapterCode} ({currentChapterSavedSessions.length})
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={handleStartNewSession}
+                className="inline-flex items-center gap-1 rounded border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-100 cursor-pointer"
+              >
+                <MessageSquarePlus className="h-3 w-3" />
+                新对话
+              </button>
+            </div>
+
+            {groupedHistory.length === 0 ? (
+              <div className="rounded-lg border border-slate-200 bg-white p-5 text-center space-y-2">
+                <FolderOpen className="h-6 w-6 text-slate-300 mx-auto" />
+                <div className="text-xs font-semibold text-slate-800">
+                  {historyScope === 'current'
+                    ? `${currentUnitMeta.chapterCode} 暂无本地对话记录`
+                    : '暂无本地对话记录'}
+                </div>
+                <p className="text-[11px] leading-relaxed text-slate-500">
+                  每次提问与追问都会自动按所属课程单元分类保存在浏览器本地，随时回看、刷新不丢失。
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {groupedHistory.map((group) => {
+                  const isCollapsed = Boolean(collapsedChapterIds[group.chapterId]);
+                  const isCurrentChapter = group.chapterId === currentUnitMeta.chapterId;
+
+                  return (
+                    <section
+                      key={group.chapterId}
+                      aria-label={`${group.chapterCode} 对话历史`}
+                      className="rounded-lg border border-slate-200 bg-white overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        aria-expanded={!isCollapsed}
+                        onClick={() =>
+                          setCollapsedChapterIds((prev) => ({
+                            ...prev,
+                            [group.chapterId]: !prev[group.chapterId],
+                          }))
+                        }
+                        className="flex w-full items-center justify-between gap-2 bg-slate-50/80 px-3 py-2 text-left hover:bg-slate-100/80 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {isCollapsed ? (
+                            <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                          )}
+                          <span
+                            className={`font-mono text-[11px] font-bold shrink-0 ${
+                              isCurrentChapter ? 'text-sky-700' : 'text-slate-700'
+                            }`}
+                          >
+                            {group.chapterCode}
+                          </span>
+                          <span className="text-xs font-semibold text-slate-900 truncate">
+                            {group.chapterTitle}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[10px] text-slate-500 shrink-0 tabular-nums">
+                          {group.sessions.length} 条对话
+                        </span>
+                      </button>
+
+                      {!isCollapsed && (
+                        <div className="divide-y divide-slate-100">
+                          {group.sessions.map((session) => {
+                            const selected = session.id === activeSessionId;
+                            const turns = Math.max(
+                              1,
+                              session.messages.filter((m) => m.role === 'user').length,
+                            );
+
+                            return (
+                              <div
+                                key={session.id}
+                                className={`group flex items-start justify-between gap-2 px-3 py-2.5 transition-colors ${
+                                  selected
+                                    ? 'bg-sky-50/70 border-l-2 border-l-sky-600'
+                                    : 'hover:bg-slate-50'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveSessionId(session.id);
+                                    setHistoryOpen(false);
+                                  }}
+                                  className="flex-1 min-w-0 text-left cursor-pointer"
+                                >
+                                  <div className="text-xs font-semibold text-slate-900 truncate">
+                                    {session.title}
+                                  </div>
+                                  <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-500">
+                                    <span className="truncate">{session.unitTitle}</span>
+                                    <span className="shrink-0 font-mono text-[10px] text-slate-400">
+                                      {turns} 问 · {formatShortTimestamp(session.updatedAt)}
+                                    </span>
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteSession(session.id);
+                                  }}
+                                  aria-label={`删除对话 ${session.title}`}
+                                  title="删除该对话"
+                                  className="mt-0.5 rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer shrink-0"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="pt-1 text-center text-[11px] text-slate-400">
+              对话记录按课程单元保存在本机浏览器 localStorage 中
+            </div>
+          </div>
+        ) : (
+          <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 bg-[#F8FAFC]">
+            {messages.length === 0 ? (
+              <div className="space-y-4 pt-2">
+                <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-slate-900 truncate">
+                      当前挂载：{activeContext?.label ?? '全局课程上下文'}
+                    </div>
+                    {currentChapterSavedSessions.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHistoryScope('current');
+                          setHistoryOpen(true);
+                        }}
+                        className="shrink-0 text-[11px] font-medium text-sky-700 hover:underline cursor-pointer"
+                      >
+                        本单元 {currentChapterSavedSessions.length} 条历史
+                      </button>
                     )}
                   </div>
+                  <p className="text-xs leading-relaxed text-slate-600">
+                    支持本地直连模型、上传或粘贴手写图提问；所有对话自动按当前单元保存在本地浏览器中。模型输出的{' '}
+                    <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">&lt;think&gt;</code> 与{' '}
+                    <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">reasoning_content</code> 会自动折叠。
+                  </p>
+                  <div className="pt-1 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={handleInsertThinkingDemo}
+                      className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-sky-400 hover:text-sky-800 cursor-pointer"
+                    >
+                      预览思考链折叠效果
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenConfig}
+                      className="rounded border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-800 hover:bg-sky-100 cursor-pointer"
+                    >
+                      配置本地模型 / API
+                    </button>
+                  </div>
                 </div>
-              );
-            })
-          )}
-          <div ref={listEndRef} />
-        </div>
 
-        {/* Composer */}
-        <div className="border-t border-slate-200 bg-white p-3 space-y-2">
-          <div className="flex flex-wrap items-center gap-1">
-            {[
-              { label: '$公式$', ins: '$ $' },
-              { label: '$$块$$', ins: '$$ $$' },
-              { label: 'D(p‖q)', ins: '$D(p\\|q)$' },
-              { label: 'I(X;Y)', ins: '$I(X;Y)$' },
-            ].map((chip) => (
-              <button
-                key={chip.label}
-                type="button"
-                onClick={() => setInput((prev) => prev + chip.ins)}
-                className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 hover:border-sky-400 hover:text-sky-800 cursor-pointer"
-              >
-                {chip.label}
-              </button>
-            ))}
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-0.5">
+                    认知边界快捷追问
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {QUICK_PROMPTS.map((qp) => (
+                      <button
+                        key={qp.label}
+                        type="button"
+                        onClick={() => void sendMessage(qp.text)}
+                        className="rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-xs text-slate-700 hover:border-sky-400 hover:text-sky-900 transition-colors cursor-pointer"
+                      >
+                        <span className="font-semibold text-slate-900">{qp.label}</span>
+                        <span className="block text-[11px] text-slate-500 mt-0.5 line-clamp-1">{qp.text}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              messages.map((msg) => {
+                const isUser = msg.role === 'user';
+                const isThinkOpen = expandedThinkingIds[msg.id] ?? aiConfig.showThinkingByDefault;
+
+                return (
+                  <div key={msg.id} className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
+                    {msg.contextLabel && isUser && (
+                      <span className="mb-1 text-[10px] text-slate-400">上下文：{msg.contextLabel}</span>
+                    )}
+                    <div
+                      className={`max-w-[92%] rounded-lg px-3.5 py-2.5 text-sm ${
+                        isUser
+                          ? 'bg-slate-900 text-white'
+                          : msg.isError
+                            ? 'border border-rose-200 bg-rose-50 text-rose-900 w-full'
+                            : 'border border-slate-200 bg-white text-slate-800 w-full'
+                      }`}
+                    >
+                      {/* Collapsible Thinking / Reasoning Accordion */}
+                      {!isUser && msg.thinking && (
+                        <div className="mb-2.5 rounded border border-slate-200/90 bg-slate-50/80 overflow-hidden">
+                          <button
+                            type="button"
+                            aria-expanded={isThinkOpen}
+                            onClick={() => toggleThinking(msg.id)}
+                            className="flex w-full items-center justify-between px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                          >
+                            <span className="inline-flex items-center gap-1">
+                              {isThinkOpen ? (
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              ) : (
+                                <ChevronRight className="h-3.5 w-3.5" />
+                              )}
+                              思考过程（Thinking · {msg.thinking.length} 字）
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-400">
+                              {msg.isStreaming ? '推理中...' : msg.durationMs ? `${(msg.durationMs / 1000).toFixed(1)}s` : '已折叠'}
+                            </span>
+                          </button>
+                          {isThinkOpen && (
+                            <div className="border-t border-slate-200/70 px-3 pt-2 pb-3 text-xs text-slate-600 bg-slate-50 max-h-72 overflow-y-auto">
+                              <MarkdownMath content={msg.thinking} compact />
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {isUser ? (
+                        <div className="space-y-2">
+                          {msg.images && msg.images.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {msg.images.map((img) => (
+                                <img
+                                  key={img.id}
+                                  src={img.dataUrl}
+                                  alt={img.name}
+                                  className="h-20 w-20 rounded border border-white/25 object-cover bg-slate-800"
+                                />
+                              ))}
+                            </div>
+                          )}
+                          <div className="whitespace-pre-wrap text-[13px] leading-relaxed">{msg.content}</div>
+                        </div>
+                      ) : msg.content ? (
+                        <MarkdownMath content={msg.content} compact />
+                      ) : (
+                        <div className="text-xs text-slate-400 py-1">
+                          {msg.thinking ? '思考中，即将输出正式解答...' : '正在建立本地直连...'}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+            <div ref={listEndRef} />
           </div>
+        )}
+
+        {/* Composer (Supports LaTeX chips, image upload, Ctrl+V paste, and drag-drop) */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragging(false);
+            if (e.dataTransfer.files?.length) {
+              void handleAddFiles(e.dataTransfer.files);
+            }
+          }}
+          className={`border-t border-slate-200 bg-white p-3 space-y-2 transition-colors ${
+            isDragging ? 'bg-sky-50/70 ring-2 ring-inset ring-sky-400' : ''
+          }`}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files?.length) {
+                void handleAddFiles(e.target.files);
+              }
+              e.target.value = '';
+            }}
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <div className="flex flex-wrap items-center gap-1">
+              {[
+                { label: '$公式$', ins: '$ $' },
+                { label: '$$块$$', ins: '$$ $$' },
+                { label: 'D(p‖q)', ins: '$D(p\\|q)$' },
+                { label: 'I(X;Y)', ins: '$I(X;Y)$' },
+              ].map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => setInput((prev) => prev + chip.ins)}
+                  className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 hover:border-sky-400 hover:text-sky-800 cursor-pointer"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              title={`上传或粘贴手写公式/题目截图（最多 ${MAX_IMAGE_ATTACHMENTS} 张）`}
+              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:border-sky-400 hover:text-sky-800 cursor-pointer"
+            >
+              <ImagePlus className="h-3 w-3 text-sky-700" />
+              传图{attachedImages.length > 0 ? ` (${attachedImages.length}/${MAX_IMAGE_ATTACHMENTS})` : ''}
+            </button>
+          </div>
+
+          {attachedImages.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-md border border-slate-200 bg-slate-50/70 p-2">
+              {attachedImages.map((img) => (
+                <div key={img.id} className="relative group">
+                  <img
+                    src={img.dataUrl}
+                    alt={img.name}
+                    className="h-14 w-14 rounded border border-slate-200 object-cover bg-white"
+                  />
+                  <button
+                    type="button"
+                    aria-label={`移除图片 ${img.name}`}
+                    onClick={() => removeAttachedImage(img.id)}
+                    className="absolute -top-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-slate-900 text-white hover:bg-rose-600 cursor-pointer"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {imageWarning && <div className="text-[11px] text-amber-800">{imageWarning}</div>}
 
           <div className="flex items-end gap-2">
             <textarea
               rows={2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              onPaste={(e) => {
+                const pastedImages = extractClipboardImageFiles(e.clipboardData);
+                if (pastedImages.length > 0) {
+                  e.preventDefault();
+                  void handleAddFiles(pastedImages);
+                }
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
                   void sendMessage();
                 }
               }}
-              placeholder="输入问题或 LaTeX 公式（Enter 发送，Shift+Enter 换行）..."
+              placeholder="输入问题、LaTeX 公式，或直接 Ctrl+V 粘贴题目/手写图..."
               className="flex-1 resize-none rounded-md border border-slate-300 px-3 py-2 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
             />
             {streaming ? (
@@ -536,7 +1150,7 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
             ) : (
               <button
                 type="button"
-                disabled={!input.trim()}
+                disabled={!input.trim() && attachedImages.length === 0}
                 onClick={() => void sendMessage()}
                 aria-label="发送给 AI"
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-sky-700 text-white hover:bg-sky-800 disabled:opacity-40 cursor-pointer"

@@ -8,6 +8,7 @@ interface MarkdownMathProps {
   content: string;
   className?: string;
   compact?: boolean;
+  inline?: boolean;
 }
 
 /**
@@ -15,7 +16,7 @@ interface MarkdownMathProps {
  * Supports inline $...$, display $$...$$, GFM tables, blockquotes, and code blocks.
  */
 export const MarkdownMath: React.FC<MarkdownMathProps> = React.memo(
-  ({ content, className = '', compact = false }) => {
+  ({ content, className = '', compact = false, inline = false }) => {
     const normalized = content
       .replace(/\\\[([\s\S]*?)\\\]/g, (_, expr: string) => `\n\n$$\n${expr.trim()}\n$$\n\n`)
       .replace(/\\\(([\s\S]*?)\\\)/g, (_, expr: string) => `$${expr}$`)
@@ -30,10 +31,12 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = React.memo(
         return `\n\n$$\n${trimmed}\n$$\n\n`;
       });
 
+    const Wrapper = inline ? 'span' : 'div';
+
     return (
-      <div
-        className={`markdown-math text-slate-800 ${
-          compact ? 'text-[13.5px] leading-relaxed' : 'text-[15px] leading-[1.75]'
+      <Wrapper
+        className={`markdown-math ${
+          inline ? 'leading-snug' : compact ? 'text-slate-800 text-[13.5px] leading-relaxed' : 'text-slate-800 text-[15px] leading-[1.75]'
         } ${className}`}
       >
         <ReactMarkdown
@@ -51,7 +54,8 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = React.memo(
                 {children}
               </h3>
             ),
-            p: ({ children }) => <p className={compact ? 'my-1.5' : 'my-2.5'}>{children}</p>,
+            p: ({ children }) =>
+              inline ? <span className="inline">{children}</span> : <p className={compact ? 'my-1.5' : 'my-2.5'}>{children}</p>,
             ul: ({ children }) => (
               <ul className="list-disc pl-5 my-2 space-y-1.5 marker:text-slate-400">{children}</ul>
             ),
@@ -100,7 +104,7 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = React.memo(
         >
           {normalized}
         </ReactMarkdown>
-      </div>
+      </Wrapper>
     );
   },
 );
