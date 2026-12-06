@@ -49,6 +49,11 @@ import {
   processImageFiles,
 } from '../utils/imageInput';
 import { loadAIChatSessions, saveAIChatSessions } from '../utils/storage';
+import {
+  DEFAULT_AI_SIDEBAR_WIDTH,
+  getMaxAISidebarWidth,
+  MIN_AI_SIDEBAR_WIDTH,
+} from '../utils/workspaceLayout';
 import { MarkdownMath } from './MarkdownMath';
 
 export interface ActiveAIContext {
@@ -70,6 +75,13 @@ interface AIBubbleSidebarProps {
   chapters: Chapter[];
   onJumpToUnit?: (chapterId: string, unitId: string) => void;
   pendingPrompt: { prompt: string; contextLabel?: string; nonce: number } | null;
+  width: number;
+  viewportWidth: number;
+  isDesktopSplit: boolean;
+  isResizing: boolean;
+  onResizeWidth: (nextWidth: number) => void;
+  onResetWidth: () => void;
+  onResizingChange: (dragging: boolean) => void;
 }
 
 const QUICK_PROMPTS = [
@@ -98,6 +110,13 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
   chapters,
   onJumpToUnit,
   pendingPrompt,
+  width,
+  viewportWidth,
+  isDesktopSplit,
+  isResizing,
+  onResizeWidth,
+  onResetWidth,
+  onResizingChange,
 }) => {
   const currentUnitMeta: ChatUnitMeta = useMemo(
     () =>
@@ -521,7 +540,50 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
     setExpandedThinkingIds((prev) => ({ ...prev, [`${demo.id}-${now}`]: true }));
   };
 
+  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDesktopSplit || e.button !== 0) return;
+    e.preventDefault();
+    onResizingChange(true);
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+
+    const onMove = (ev: PointerEvent) => {
+      const nextWidth = window.innerWidth - ev.clientX;
+      onResizeWidth(nextWidth);
+    };
+
+    const onUp = () => {
+      onResizingChange(false);
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const handleResizeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!isDesktopSplit) return;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      onResizeWidth(width + 24);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      onResizeWidth(width - 24);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      onResetWidth();
+    }
+  };
+
   const activeStyle = getStyleMeta(styleId);
+  const maxAllowedWidth = getMaxAISidebarWidth(viewportWidth);
 
   return (
     <>
@@ -538,14 +600,47 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
         </button>
       )}
 
-      {/* Docked Collapsible Right-Hand AI Workbench Sidebar */}
+      {/* Docked Collapsible & Resizable Right-Hand AI Workbench Sidebar */}
       <aside
         aria-label="AI 伴学侧栏"
         aria-hidden={!open}
-        className={`fixed top-0 right-0 z-40 h-full w-full sm:w-[440px] border-l border-slate-200 bg-white shadow-2xl flex flex-col transition-all duration-200 ease-out ${
+        style={isDesktopSplit ? { width: `${width}px` } : undefined}
+        className={`fixed top-0 right-0 z-40 h-full w-full border-l border-slate-200 bg-white flex flex-col ${
+          isDesktopSplit ? 'shadow-sm' : 'shadow-2xl'
+        } ${isResizing ? 'transition-none' : 'transition-all duration-200 ease-out'} ${
           open ? 'translate-x-0 visible' : 'translate-x-full invisible pointer-events-none'
         }`}
       >
+        {/* Paper-Workbench Draggable Left-Edge Resize Handle */}
+        {open && isDesktopSplit && (
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label="拖拽调节 AI 侧栏宽度"
+            aria-valuemin={MIN_AI_SIDEBAR_WIDTH}
+            aria-valuemax={maxAllowedWidth}
+            aria-valuenow={width}
+            title={`拖拽调节宽度（双击恢复默认 ${DEFAULT_AI_SIDEBAR_WIDTH}px）`}
+            onPointerDown={handleResizePointerDown}
+            onDoubleClick={onResetWidth}
+            onKeyDown={handleResizeKeyDown}
+            className="group absolute top-0 left-0 -ml-1.5 z-50 flex h-full w-3 cursor-col-resize items-center justify-center focus:outline-none"
+          >
+            <div
+              className={`h-full w-0.5 transition-colors ${
+                isResizing ? 'bg-sky-600' : 'bg-transparent group-hover:bg-sky-500/80 group-focus:bg-sky-500'
+              }`}
+            />
+            <div
+              className={`pointer-events-none absolute top-1/2 -translate-y-1/2 h-9 w-1 rounded-full transition-colors ${
+                isResizing
+                  ? 'bg-sky-600'
+                  : 'bg-slate-300/80 group-hover:bg-sky-600 group-focus:bg-sky-600'
+              }`}
+            />
+          </div>
+        )}
         {/* Sidebar Header */}
         <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 bg-slate-50/80">
           <div className="flex items-center gap-2 min-w-0">

@@ -37,15 +37,23 @@ import { recordExerciseOutcome } from './utils/mistakes';
 import {
   loadAIConfig,
   loadCustomChapters,
+  loadLayoutPrefs,
   loadLearningState,
   loadReminderSettings,
   loadTheme,
   saveAIConfig,
   saveCustomChapters,
+  saveLayoutPrefs,
   saveLearningState,
   saveReminderSettings,
   saveTheme,
 } from './utils/storage';
+import {
+  clampAISidebarWidth,
+  computeWorkspaceLayoutMetrics,
+  DEFAULT_AI_SIDEBAR_WIDTH,
+  type WorkspaceLayoutPrefs,
+} from './utils/workspaceLayout';
 import { ChapterWorkspace } from './components/ChapterWorkspace';
 import { ReviewCenter } from './components/ReviewCenter';
 import { MistakeTrainer } from './components/MistakeTrainer';
@@ -119,6 +127,11 @@ export default function App() {
 
   const [aiSidebarOpen, setAiSidebarOpen] = useState(false);
   const [aiConfigOpen, setAiConfigOpen] = useState(false);
+  const [layoutPrefs, setLayoutPrefs] = useState<WorkspaceLayoutPrefs>(() => loadLayoutPrefs());
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1440,
+  );
+  const [aiResizing, setAiResizing] = useState(false);
   const [pendingAIPrompt, setPendingAIPrompt] = useState<{
     prompt: string;
     contextLabel?: string;
@@ -167,6 +180,45 @@ export default function App() {
   useEffect(() => {
     saveReminderSettings(reminderSettings);
   }, [reminderSettings]);
+
+  useEffect(() => {
+    saveLayoutPrefs(layoutPrefs);
+  }, [layoutPrefs]);
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const layout = useMemo(
+    () =>
+      computeWorkspaceLayoutMetrics({
+        viewportWidth,
+        aiSidebarOpen,
+        aiSidebarWidth: layoutPrefs.aiSidebarWidth,
+        tocUserCollapsed: layoutPrefs.tocUserCollapsed,
+      }),
+    [viewportWidth, aiSidebarOpen, layoutPrefs.aiSidebarWidth, layoutPrefs.tocUserCollapsed],
+  );
+
+  const handleResizeAISidebar = (requestedWidth: number) => {
+    const clamped = clampAISidebarWidth(requestedWidth, viewportWidth);
+    setLayoutPrefs((prev) =>
+      prev.aiSidebarWidth === clamped ? prev : { ...prev, aiSidebarWidth: clamped },
+    );
+  };
+
+  const handleResetAISidebarWidth = () => {
+    setLayoutPrefs((prev) => ({
+      ...prev,
+      aiSidebarWidth: clampAISidebarWidth(DEFAULT_AI_SIDEBAR_WIDTH, viewportWidth),
+    }));
+  };
+
+  const handleToggleTocDocked = () => {
+    setLayoutPrefs((prev) => ({ ...prev, tocUserCollapsed: !prev.tocUserCollapsed }));
+  };
 
   const dueCount = useMemo(
     () => getDueReviewCards(learningState.reviewCards, nowMs).length,
@@ -380,8 +432,13 @@ export default function App() {
   ];
 
   return (
-    <div className="app-shell min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
-      {/* Top Navigation Bar — Clean 3-Zone Contract on Desktop + Unclipped Mobile Tab Row */}
+    <div
+      style={layout.isDesktopSplit ? { paddingRight: `${layout.effectiveAiWidth}px` } : undefined}
+      className={`app-shell min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A] ${
+        aiResizing ? 'transition-none' : 'transition-[padding-right] duration-200 ease-out'
+      }`}
+    >
+      {/* Top Navigation Bar — Adapts cleanly to synchronized available workspace width */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-[1380px] items-center justify-between gap-3 px-4 sm:px-6">
           {/* Zone 1: Brand Wordmark */}
@@ -397,41 +454,46 @@ export default function App() {
             </svg>
             <div className="leading-tight">
               <div className="text-sm font-bold tracking-tight text-slate-950">信科精要</div>
-              <div className="hidden sm:block text-[10px] text-slate-500">信息科学经典理论闭卷速通台</div>
+              {!layout.isCompactHeader && (
+                <div className="hidden sm:block text-[10px] text-slate-500">信息科学经典理论闭卷速通台</div>
+              )}
             </div>
           </button>
 
-          {/* Zone 2: Primary Navigation (Desktop) */}
-          <nav aria-label="主导航" className="hidden md:flex items-center gap-1">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = view === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setView(item.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{item.label}</span>
-                  {item.count !== undefined && item.count > 0 && (
-                    <span
-                      className={`font-mono text-[11px] tabular-nums ${
-                        active ? 'text-sky-300' : item.id === 'mistakes' ? 'text-rose-700' : 'text-amber-700'
-                      }`}
-                    >
-                      {item.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+          {/* Zone 2: Primary Navigation (Shown inline whenever remaining workspace width allows) */}
+          {!layout.useCompactNavRow && (
+            <nav aria-label="主导航" className="flex items-center gap-1">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = view === item.id;
+                const labelText = layout.isCompactHeader && item.id === 'review' ? '遗忘复习' : item.label;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setView(item.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{labelText}</span>
+                    {item.count !== undefined && item.count > 0 && (
+                      <span
+                        className={`font-mono text-[11px] tabular-nums ${
+                          active ? 'text-sky-300' : item.id === 'mistakes' ? 'text-rose-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {item.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
 
           {/* Zone 3: Theme Picker + AI API Configuration */}
           <div className="flex items-center gap-2 shrink-0">
@@ -446,8 +508,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-sky-600 hover:text-sky-800 transition-colors cursor-pointer"
               >
                 <ActiveThemeIcon className="h-3.5 w-3.5 text-slate-600" />
-                <span className="hidden lg:inline">{activeThemeMeta.label}</span>
-                <span className="lg:hidden">{activeThemeMeta.shortLabel}</span>
+                <span>{layout.isCompactHeader ? activeThemeMeta.shortLabel : activeThemeMeta.label}</span>
               </button>
 
               {themeMenuOpen && (
@@ -505,50 +566,51 @@ export default function App() {
             <button
               type="button"
               onClick={() => setAiConfigOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:border-sky-600 hover:text-sky-800 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:border-sky-600 hover:text-sky-800 transition-colors cursor-pointer"
             >
               <Settings2 className="h-3.5 w-3.5 text-sky-700" />
-              <span className="hidden sm:inline">AI 接口配置</span>
-              <span className="sm:hidden">配置接口</span>
+              <span>{layout.isCompactHeader ? 'AI 接口' : 'AI 接口配置'}</span>
             </button>
           </div>
         </div>
 
-        {/* Mobile Navigation Strip — All 4 views clearly visible without clipping */}
-        <nav
-          aria-label="移动端主导航"
-          className="grid grid-cols-4 border-t border-slate-100 bg-white px-2 py-1.5 gap-1 md:hidden"
-        >
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = view === item.id;
-            const shortLabel = item.id === 'review' ? '遗忘复习' : item.label;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setView(item.id)}
-                className={`flex items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950'
-                }`}
-              >
-                <Icon className="h-3 w-3 shrink-0" />
-                <span className="truncate">{shortLabel}</span>
-                {item.count !== undefined && item.count > 0 && (
-                  <span
-                    className={`font-mono text-[10px] tabular-nums ${
-                      active ? 'text-sky-300' : item.id === 'mistakes' ? 'text-rose-700' : 'text-amber-700'
-                    }`}
-                  >
-                    {item.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
+        {/* Compact Navigation Strip — Shown whenever left workspace width is tight or on mobile */}
+        {layout.useCompactNavRow && (
+          <nav
+            aria-label="紧凑主导航"
+            className="grid grid-cols-4 border-t border-slate-100 bg-white px-2 py-1.5 gap-1"
+          >
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = view === item.id;
+              const shortLabel = item.id === 'review' ? '遗忘复习' : item.label;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setView(item.id)}
+                  className={`flex items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950'
+                  }`}
+                >
+                  <Icon className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{shortLabel}</span>
+                  {item.count !== undefined && item.count > 0 && (
+                    <span
+                      className={`font-mono text-[10px] tabular-nums ${
+                        active ? 'text-sky-300' : item.id === 'mistakes' ? 'text-rose-700' : 'text-amber-700'
+                      }`}
+                    >
+                      {item.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        )}
       </header>
 
       {/* Global Due Review Reminder Banner */}
@@ -596,7 +658,7 @@ export default function App() {
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1">
+      <div className="flex-1 min-w-0">
         {view === 'learn' && (
           <ChapterWorkspace
             chapters={chapters}
@@ -611,6 +673,9 @@ export default function App() {
             onExerciseOutcome={handleExerciseOutcome}
             onAskAI={handleAskAI}
             onOpenAIConfig={() => setAiConfigOpen(true)}
+            isTocDockedOpen={layout.isTocDockedOpen}
+            shouldAutoCollapseToc={layout.shouldAutoCollapseToc}
+            onToggleTocDocked={handleToggleTocDocked}
           />
         )}
 
@@ -665,7 +730,7 @@ export default function App() {
         )}
       </div>
 
-      {/* Paper-Workbench Floating AI Bubble + Collapsible Sidebar */}
+      {/* Paper-Workbench Floating AI Bubble + Collapsible & Resizable Split Sidebar */}
       <AIBubbleSidebar
         open={aiSidebarOpen}
         onToggle={setAiSidebarOpen}
@@ -685,6 +750,13 @@ export default function App() {
           }
         }}
         pendingPrompt={pendingAIPrompt}
+        width={clampAISidebarWidth(layoutPrefs.aiSidebarWidth, viewportWidth)}
+        viewportWidth={viewportWidth}
+        isDesktopSplit={layout.isDesktopSplit}
+        isResizing={aiResizing}
+        onResizeWidth={handleResizeAISidebar}
+        onResetWidth={handleResetAISidebarWidth}
+        onResizingChange={setAiResizing}
       />
 
       {/* Local-First Client-Side AI API Configuration Modal */}

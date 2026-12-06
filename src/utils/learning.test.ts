@@ -45,6 +45,14 @@ import {
   sanitizeSessionsForStorage,
   updateSessionMessages,
 } from './chatHistory.ts';
+import {
+  AUTO_COLLAPSE_TOC_WIDTH,
+  clampAISidebarWidth,
+  computeWorkspaceLayoutMetrics,
+  DEFAULT_AI_SIDEBAR_WIDTH,
+  MAX_AI_SIDEBAR_WIDTH,
+  MIN_AI_SIDEBAR_WIDTH,
+} from './workspaceLayout.ts';
 import { getCustomChapterTemplate, validateCustomChapter } from './curriculumLoader.ts';
 import { BUILT_IN_CHAPTERS } from '../data/chapters/index.ts';
 import type { Chapter, Exercise, LearningState } from '../types/learning.ts';
@@ -806,6 +814,61 @@ test('sanitizeSessionsForStorage clears streaming flags, drops empty drafts, and
   assert.equal(sanitized[1].id, 'old');
   assert.equal(sanitized[1].messages[0].images, undefined, 'Older session images stripped for quota safety');
 });
+
+test('workspace split-pane layout clamps AI sidebar width and auto-collapses left TOC when space gets tight', () => {
+  assert.equal(clampAISidebarWidth(200, 1440), MIN_AI_SIDEBAR_WIDTH);
+  assert.equal(clampAISidebarWidth(999, 1440), MAX_AI_SIDEBAR_WIDTH);
+  // Preserves >= 420px for workspace on smaller desktop viewports
+  assert.equal(clampAISidebarWidth(700, 900), 480);
+
+  // Wide desktop (1440px) with default 400px AI sidebar -> 1040px left >= 1020 -> TOC stays docked
+  const openDefault = computeWorkspaceLayoutMetrics({
+    viewportWidth: 1440,
+    aiSidebarOpen: true,
+    aiSidebarWidth: DEFAULT_AI_SIDEBAR_WIDTH,
+    tocUserCollapsed: false,
+  });
+  assert.equal(openDefault.isDesktopSplit, true);
+  assert.equal(openDefault.effectiveAiWidth, 400);
+  assert.equal(openDefault.availableWorkspaceWidth, 1040);
+  assert.equal(openDefault.shouldAutoCollapseToc, false);
+  assert.equal(openDefault.isTocDockedOpen, true);
+
+  // Dragging AI sidebar wider to 540px -> 900px left < 1020 -> TOC auto-collapses cleanly
+  const draggedWide = computeWorkspaceLayoutMetrics({
+    viewportWidth: 1440,
+    aiSidebarOpen: true,
+    aiSidebarWidth: 540,
+    tocUserCollapsed: false,
+  });
+  assert.equal(draggedWide.availableWorkspaceWidth, 900);
+  assert.ok(draggedWide.availableWorkspaceWidth < AUTO_COLLAPSE_TOC_WIDTH);
+  assert.equal(draggedWide.shouldAutoCollapseToc, true);
+  assert.equal(draggedWide.isTocDockedOpen, false);
+  assert.equal(draggedWide.isCompactHeader, true);
+
+  // Manual TOC collapse stays respected even on wide screen with AI closed
+  const manualClosed = computeWorkspaceLayoutMetrics({
+    viewportWidth: 1440,
+    aiSidebarOpen: false,
+    aiSidebarWidth: 400,
+    tocUserCollapsed: true,
+  });
+  assert.equal(manualClosed.shouldAutoCollapseToc, false);
+  assert.equal(manualClosed.isTocDockedOpen, false);
+
+  // Mobile viewport falls back to non-split overlay
+  const mobile = computeWorkspaceLayoutMetrics({
+    viewportWidth: 390,
+    aiSidebarOpen: true,
+    aiSidebarWidth: 400,
+    tocUserCollapsed: false,
+  });
+  assert.equal(mobile.isDesktopSplit, false);
+  assert.equal(mobile.shouldAutoCollapseToc, true);
+  assert.equal(mobile.useCompactNavRow, true);
+});
+
 
 
 

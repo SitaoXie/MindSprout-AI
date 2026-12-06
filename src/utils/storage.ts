@@ -8,11 +8,16 @@ import type {
 } from '../types/learning';
 import { DEFAULT_AI_CONFIG } from './aiClient';
 import { sanitizeSessionsForStorage } from './chatHistory';
+import {
+  DEFAULT_LAYOUT_PREFS,
+  type WorkspaceLayoutPrefs,
+} from './workspaceLayout';
 
 const STORAGE_KEYS = {
   learningState: 'infosci_learning_state_v1',
   aiConfig: 'infosci_ai_config_v1',
   aiChatHistory: 'infosci_ai_chat_history_v1',
+  layoutPrefs: 'infosci_layout_prefs_v1',
   customChapters: 'infosci_custom_chapters_v1',
   theme: 'infosci_theme_v1',
   reminderSettings: 'infosci_reminder_v1',
@@ -214,4 +219,30 @@ export function saveAIChatSessions(sessions: AIChatSession[]): void {
     }
   }
 }
+
+export function loadLayoutPrefs(): WorkspaceLayoutPrefs {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.layoutPrefs);
+    if (!raw) return { ...DEFAULT_LAYOUT_PREFS };
+    const parsed = JSON.parse(raw) as Partial<WorkspaceLayoutPrefs>;
+    return {
+      aiSidebarWidth:
+        typeof parsed.aiSidebarWidth === 'number' && Number.isFinite(parsed.aiSidebarWidth)
+          ? parsed.aiSidebarWidth
+          : DEFAULT_LAYOUT_PREFS.aiSidebarWidth,
+      tocUserCollapsed: Boolean(parsed.tocUserCollapsed),
+    };
+  } catch {
+    return { ...DEFAULT_LAYOUT_PREFS };
+  }
+}
+
+export function saveLayoutPrefs(prefs: WorkspaceLayoutPrefs): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEYS.layoutPrefs, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -10,8 +10,11 @@ import {
   Compass,
   GraduationCap,
   Loader2,
+  PanelLeftClose,
+  PanelLeftOpen,
   PenLine,
   Sparkles,
+  X,
 } from 'lucide-react';
 import type {
   AIConfig,
@@ -52,6 +55,9 @@ interface ChapterWorkspaceProps {
   }) => void;
   onAskAI: (prompt: string, contextLabel: string) => void;
   onOpenAIConfig: () => void;
+  isTocDockedOpen: boolean;
+  shouldAutoCollapseToc: boolean;
+  onToggleTocDocked: () => void;
 }
 
 export const ChapterWorkspace: React.FC<ChapterWorkspaceProps> = ({
@@ -67,8 +73,12 @@ export const ChapterWorkspace: React.FC<ChapterWorkspaceProps> = ({
   onExerciseOutcome,
   onAskAI,
   onOpenAIConfig,
+  isTocDockedOpen,
+  shouldAutoCollapseToc,
+  onToggleTocDocked,
 }) => {
   const [tab, setTab] = useState<WorkspaceTab>('learn');
+  const [tocDrawerOpen, setTocDrawerOpen] = useState(false);
   const [showAllChapterExercises, setShowAllChapterExercises] = useState(true);
   const [feynmanDrafts, setFeynmanDrafts] = useState<Record<string, string>>({});
   const [feynmanImages, setFeynmanImages] = useState<Record<string, ImageAttachment[]>>({});
@@ -145,154 +155,268 @@ export const ChapterWorkspace: React.FC<ChapterWorkspaceProps> = ({
     }
   };
 
+  // Close slide-over TOC drawer if workspace expands back into docked mode
+  useEffect(() => {
+    if (isTocDockedOpen && tocDrawerOpen) {
+      setTocDrawerOpen(false);
+    }
+  }, [isTocDockedOpen, tocDrawerOpen]);
+
+  // Keyboard shortcuts: Escape closes drawer; Cmd/Ctrl + B toggles directory
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && tocDrawerOpen) {
+        setTocDrawerOpen(false);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        if (shouldAutoCollapseToc) {
+          setTocDrawerOpen((v) => !v);
+        } else {
+          onToggleTocDocked();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [tocDrawerOpen, shouldAutoCollapseToc, onToggleTocDocked]);
+
   const handleSelectUnitSafe = (chId: string, uId: string) => {
     onSelectUnit(chId, uId);
     setFeynmanError(null);
     setFeynmanThinking('');
+    if (tocDrawerOpen) {
+      setTocDrawerOpen(false);
+    }
+  };
+
+  const handleTocExpandAction = () => {
+    if (shouldAutoCollapseToc) {
+      setTocDrawerOpen(true);
+    } else {
+      onToggleTocDocked();
+    }
   };
 
   const topRecommendation = recommendations[0];
 
-  return (
-    <div className="mx-auto max-w-[1380px] px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Left Navigation Sidebar: Pedagogical Curriculum Map */}
-      <aside className="lg:col-span-3 lg:sticky lg:top-20 space-y-4">
-        {/* Cognitive Boundary Priority Banner */}
-        {topRecommendation && (
-          <div className="rounded-lg border border-sky-200 bg-sky-50/60 p-3.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-sky-800">
-              <Compass className="h-3.5 w-3.5" />
-              当前认知边界推荐
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                handleSelectUnitSafe(topRecommendation.chapterId, topRecommendation.unitId);
-                setTab(topRecommendation.category === 'mistake-urgent' ? 'practice' : 'learn');
-              }}
-              className="mt-1.5 block w-full text-left group cursor-pointer"
-            >
-              <div className="text-xs font-semibold text-slate-900 group-hover:text-sky-800">
-                <span className="font-mono text-sky-700 mr-1.5">{topRecommendation.chapterCode}</span>
-                {topRecommendation.title}
-              </div>
-              <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
-                {topRecommendation.reason}
-              </p>
-            </button>
+  const renderTocBody = (inDrawer: boolean) => (
+    <div className="space-y-4">
+      {/* Cognitive Boundary Priority Banner */}
+      {topRecommendation && (
+        <div className="rounded-lg border border-sky-200 bg-sky-50/60 p-3.5">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-sky-800">
+            <Compass className="h-3.5 w-3.5" />
+            当前认知边界推荐
           </div>
-        )}
+          <button
+            type="button"
+            onClick={() => {
+              handleSelectUnitSafe(topRecommendation.chapterId, topRecommendation.unitId);
+              setTab(topRecommendation.category === 'mistake-urgent' ? 'practice' : 'learn');
+            }}
+            className="mt-1.5 block w-full text-left group cursor-pointer"
+          >
+            <div className="text-xs font-semibold text-slate-900 group-hover:text-sky-800">
+              <span className="font-mono text-sky-700 mr-1.5">{topRecommendation.chapterCode}</span>
+              {topRecommendation.title}
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+              {topRecommendation.reason}
+            </p>
+          </button>
+        </div>
+      )}
 
-        {/* Ordered Learning Stages */}
-        <nav aria-label="课程章节导航" className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-          <div className="border-b border-slate-200 px-3.5 py-2.5 bg-slate-50/70">
+      {/* Ordered Learning Stages */}
+      <nav aria-label="课程章节导航" className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+        <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-3.5 py-2.5 bg-slate-50/70">
+          <div className="min-w-0">
             <div className="text-xs font-semibold text-slate-900">优化学习路线（非原课件序）</div>
             <div className="text-[11px] text-slate-500 mt-0.5">先压后传、先 Fisher 后 MDL，消除前置断层</div>
           </div>
-
-          <div className="divide-y divide-slate-100 max-h-[calc(100vh-260px)] overflow-y-auto">
-            {groupedModules.map((group) => (
-              <div key={group.title} className="p-2.5">
-                <div className="px-2 py-1 text-[11px] font-semibold text-slate-400 tracking-wide">
-                  {group.title}
-                </div>
-                <div className="mt-1 space-y-1">
-                  {group.items.map((ch) => {
-                    const masteryPct = Math.round(computeChapterMastery(ch, state) * 100);
-                    const isActiveCh = ch.id === activeChapter.id;
-
-                    return (
-                      <div key={ch.id} className="rounded-md overflow-hidden">
-                        <button
-                          type="button"
-                          onClick={() => handleSelectUnitSafe(ch.id, ch.units[0].id)}
-                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left transition-colors cursor-pointer rounded-md ${
-                            isActiveCh
-                              ? 'bg-slate-900 text-white'
-                              : 'text-slate-700 hover:bg-slate-100'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className={`font-mono text-[11px] font-semibold ${
-                                  isActiveCh ? 'text-sky-300' : 'text-sky-700'
-                                }`}
-                              >
-                                {ch.code}
-                              </span>
-                              <span className="text-xs font-medium truncate">{ch.title}</span>
-                            </div>
-                          </div>
-                          <span
-                            className={`font-mono text-[11px] tabular-nums shrink-0 ${
-                              isActiveCh
-                                ? 'text-slate-300'
-                                : masteryPct >= 80
-                                  ? 'text-emerald-700 font-semibold'
-                                  : 'text-slate-400'
-                            }`}
-                          >
-                            {masteryPct}%
-                          </span>
-                        </button>
-
-                        {isActiveCh && (
-                          <div className="mt-1 ml-2 pl-2.5 border-l border-slate-200 space-y-0.5 py-0.5">
-                            {ch.units.map((u) => {
-                              const activeU = u.id === activeUnit.id;
-                              const doneU = state.completedUnitIds.includes(u.id);
-                              return (
-                                <button
-                                  key={u.id}
-                                  type="button"
-                                  onClick={() => handleSelectUnitSafe(ch.id, u.id)}
-                                  className={`w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors cursor-pointer ${
-                                    activeU
-                                      ? 'bg-sky-50 text-sky-900 font-semibold'
-                                      : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                                  }`}
-                                >
-                                  <span className="truncate">{u.title}</span>
-                                  {doneU && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        </nav>
-      </aside>
-
-      {/* Main Learning Stage */}
-      <main className="lg:col-span-9 space-y-5 min-w-0">
-        {/* Chapter & Unit Header Card */}
-        <header className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono font-semibold text-sky-700">{activeChapter.code}</span>
-              <span>{activeChapter.title}</span>
-              <span className="text-slate-300">·</span>
-              <span className="inline-flex items-center gap-1">
-                <Clock className="h-3.5 w-3.5" />约 {activeUnit.estimatedMinutes} 分钟
-              </span>
-              <span className="text-slate-300">·</span>
-              <span>认知难度 L{activeUnit.difficulty}</span>
-            </div>
-
+          {!inDrawer && (
             <button
               type="button"
-              onClick={() =>
-                onAskAI(
-                  `请用「功利速通」的方式帮我把【${activeUnit.title}】最核心的闭卷考点、必背公式与最容易丢分的坑总结成一张速记卡片。`,
-                  `${activeChapter.code} · ${activeUnit.title}`,
-                )
+              onClick={onToggleTocDocked}
+              aria-label="收起左侧目录"
+              title="收起目录 (⌘B / Ctrl+B)"
+              className="mt-0.5 shrink-0 rounded p-1 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 cursor-pointer"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        <div
+          className={`divide-y divide-slate-100 overflow-y-auto ${
+            inDrawer ? 'max-h-[calc(100vh-230px)]' : 'max-h-[calc(100vh-260px)]'
+          }`}
+        >
+          {groupedModules.map((group) => (
+            <div key={group.title} className="p-2.5">
+              <div className="px-2 py-1 text-[11px] font-semibold text-slate-400 tracking-wide">
+                {group.title}
+              </div>
+              <div className="mt-1 space-y-1">
+                {group.items.map((ch) => {
+                  const masteryPct = Math.round(computeChapterMastery(ch, state) * 100);
+                  const isActiveCh = ch.id === activeChapter.id;
+
+                  return (
+                    <div key={ch.id} className="rounded-md overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectUnitSafe(ch.id, ch.units[0].id)}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left transition-colors cursor-pointer rounded-md ${
+                          isActiveCh
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`font-mono text-[11px] font-semibold ${
+                                isActiveCh ? 'text-sky-300' : 'text-sky-700'
+                              }`}
+                            >
+                              {ch.code}
+                            </span>
+                            <span className="text-xs font-medium truncate">{ch.title}</span>
+                          </div>
+                        </div>
+                        <span
+                          className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                            isActiveCh
+                              ? 'text-slate-300'
+                              : masteryPct >= 80
+                                ? 'text-emerald-700 font-semibold'
+                                : 'text-slate-400'
+                          }`}
+                        >
+                          {masteryPct}%
+                        </span>
+                      </button>
+
+                      {isActiveCh && (
+                        <div className="mt-1 ml-2 pl-2.5 border-l border-slate-200 space-y-0.5 py-0.5">
+                          {ch.units.map((u) => {
+                            const activeU = u.id === activeUnit.id;
+                            const doneU = state.completedUnitIds.includes(u.id);
+                            return (
+                              <button
+                                key={u.id}
+                                type="button"
+                                onClick={() => handleSelectUnitSafe(ch.id, u.id)}
+                                className={`w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors cursor-pointer ${
+                                  activeU
+                                    ? 'bg-sky-50 text-sky-900 font-semibold'
+                                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                                }`}
+                              >
+                                <span className="truncate">{u.title}</span>
+                                {doneU && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </nav>
+    </div>
+  );
+
+  return (
+    <>
+      {/* Slide-Over Curriculum Directory Drawer when collapsed on compact space */}
+      {!isTocDockedOpen && tocDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="课程目录抽屉">
+          <div
+            className="fixed inset-0 bg-slate-900/35 backdrop-blur-[1px]"
+            onClick={() => setTocDrawerOpen(false)}
+          />
+          <div className="relative z-10 flex h-full w-[308px] max-w-[86vw] flex-col border-r border-slate-200 bg-[#F8FAFC] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3">
+              <div>
+                <div className="text-sm font-semibold text-slate-900">课程单元目录</div>
+                <div className="text-[11px] text-slate-500">
+                  {shouldAutoCollapseToc ? '当前空间紧凑，已自动折叠为抽屉' : '点击单元即可切换学习'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTocDrawerOpen(false)}
+                aria-label="关闭课程目录抽屉"
+                className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-3.5">{renderTocBody(true)}</div>
+          </div>
+        </div>
+      )}
+
+      <div
+        className={`mx-auto px-4 sm:px-6 py-6 ${
+          isTocDockedOpen ? 'max-w-[1380px] flex items-start gap-6' : 'max-w-[1040px]'
+        }`}
+      >
+        {/* Docked Left Navigation Sidebar (Collapsible manually or automatically when space is tight) */}
+        {isTocDockedOpen && (
+          <aside
+            aria-label="左侧课程目录"
+            className="w-[268px] shrink-0 sticky top-20"
+          >
+            {renderTocBody(false)}
+          </aside>
+        )}
+
+        {/* Main Learning Stage */}
+        <main className="flex-1 space-y-5 min-w-0">
+          {/* Chapter & Unit Header Card */}
+          <header className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                {!isTocDockedOpen && (
+                  <button
+                    type="button"
+                    onClick={handleTocExpandAction}
+                    aria-label="展开课程目录"
+                    title={
+                      shouldAutoCollapseToc
+                        ? '空间紧凑已自动收起，点击以抽屉展开目录 (⌘B / Ctrl+B)'
+                        : '展开左侧目录 (⌘B / Ctrl+B)'
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800 hover:border-sky-500 hover:text-sky-800 transition-colors cursor-pointer"
+                  >
+                    <PanelLeftOpen className="h-3.5 w-3.5 text-sky-700" />
+                    <span>目录</span>
+                  </button>
+                )}
+                <span className="font-mono font-semibold text-sky-700">{activeChapter.code}</span>
+                <span className="truncate">{activeChapter.title}</span>
+                <span className="text-slate-300">·</span>
+                <span className="inline-flex items-center gap-1 shrink-0">
+                  <Clock className="h-3.5 w-3.5" />约 {activeUnit.estimatedMinutes} 分钟
+                </span>
+                <span className="text-slate-300">·</span>
+                <span className="shrink-0">认知难度 L{activeUnit.difficulty}</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onAskAI(
+                    `请用「功利速通」的方式帮我把【${activeUnit.title}】最核心的闭卷考点、必背公式与最容易丢分的坑总结成一张速记卡片。`,
+                    `${activeChapter.code} · ${activeUnit.title}`,
+                  )
               }
               className="inline-flex items-center gap-1.5 font-medium text-sky-700 hover:text-sky-900 cursor-pointer"
             >
@@ -650,5 +774,6 @@ export const ChapterWorkspace: React.FC<ChapterWorkspaceProps> = ({
         )}
       </main>
     </div>
+    </>
   );
 };
