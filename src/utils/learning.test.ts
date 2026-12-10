@@ -54,6 +54,7 @@ import {
   MIN_AI_SIDEBAR_WIDTH,
 } from './workspaceLayout.ts';
 import { getCustomChapterTemplate, validateCustomChapter } from './curriculumLoader.ts';
+import { computeSineAliasing, simulateKalman1D } from './signalLab.ts';
 import { BUILT_IN_CHAPTERS } from '../data/chapters/index.ts';
 import type { Chapter, Exercise, LearningState } from '../types/learning.ts';
 
@@ -229,12 +230,12 @@ test('URL builders handle trailing slashes cleanly', () => {
 
 test('validateCustomChapter accepts starter template and rejects incomplete payload', () => {
   const tpl = JSON.parse(getCustomChapterTemplate());
-  const ok = validateCustomChapter(tpl, 8);
+  const ok = validateCustomChapter(tpl, 10);
   assert.equal(ok.valid, true);
-  assert.equal(ok.chapter?.id, 'ch09-sampling-kalman');
+  assert.equal(ok.chapter?.id, 'ch11-custom-topic');
   assert.equal(ok.chapter?.units.length, 1);
 
-  const bad = validateCustomChapter({ title: '', units: [] }, 8);
+  const bad = validateCustomChapter({ title: '', units: [] }, 10);
   assert.equal(bad.valid, false);
   assert.ok(bad.errors.length >= 2);
 });
@@ -485,16 +486,18 @@ test('due reminder summary and attached review exercises link mistakes and unit 
 });
 
 test('built-in curriculum meets closed-book exam fidelity, micro-unit split, scaffold, and sandbox invariants', () => {
-  assert.equal(BUILT_IN_CHAPTERS.length, 8);
+  assert.equal(BUILT_IN_CHAPTERS.length, 10);
   assert.deepEqual(
     BUILT_IN_CHAPTERS.map((ch) => ch.code),
-    ['U01', 'U02', 'U03', 'U04', 'U05', 'U06', 'U07', 'U08'],
+    ['U01', 'U02', 'U03', 'U04', 'U05', 'U06', 'U07', 'U08', 'U09', 'U10'],
   );
 
   const u01 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U01')!;
   const u02 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U02')!;
   const u04 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U04')!;
   const u07 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U07')!;
+  const u09 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U09')!;
+  const u10 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U10')!;
 
   assert.equal(u02.units.length, 4, 'U02 should be split into 4 micro-units');
   assert.ok(
@@ -502,11 +505,13 @@ test('built-in curriculum meets closed-book exam fidelity, micro-unit split, sca
     'U02 should preserve ch02-u3 ID for backward compatibility',
   );
   assert.equal(u04.units.length, 3, 'U04 should be split into 3 micro-units');
+  assert.equal(u09.units.length, 3, 'U09 should be split into 3 micro-units');
+  assert.equal(u10.units.length, 3, 'U10 should be split into 3 micro-units');
 
   const totalUnits = BUILT_IN_CHAPTERS.reduce((sum, ch) => sum + ch.units.length, 0);
   const totalExercises = BUILT_IN_CHAPTERS.reduce((sum, ch) => sum + ch.exercises.length, 0);
-  assert.equal(totalUnits, 19);
-  assert.ok(totalExercises >= 36, `Expected >= 36 exercises, got ${totalExercises}`);
+  assert.equal(totalUnits, 25);
+  assert.ok(totalExercises >= 46, `Expected >= 46 exercises, got ${totalExercises}`);
 
   // No stale Ch03/Ch04/Ch06/Ch07 cross-references in U01
   const u01Text = JSON.stringify(u01);
@@ -522,6 +527,12 @@ test('built-in curriculum meets closed-book exam fidelity, micro-unit split, sca
 
   const u07Widgets = u07.units.map((u) => u.widgetId).filter(Boolean);
   assert.ok(u07Widgets.includes('mdl-tradeoff'), 'U07 should include mdl-tradeoff sandbox');
+
+  const u09Widgets = u09.units.map((u) => u.widgetId).filter(Boolean);
+  assert.ok(u09Widgets.includes('sampling-aliasing'), 'U09 should include sampling-aliasing sandbox');
+
+  const u10Widgets = u10.units.map((u) => u.widgetId).filter(Boolean);
+  assert.ok(u10Widgets.includes('kalman-1d'), 'U10 should include kalman-1d sandbox');
 
   // Every unit has workedExample + memoryCards; every exercise references a real unit in its chapter; no original PDFs shipped
   for (const ch of BUILT_IN_CHAPTERS) {
@@ -869,7 +880,41 @@ test('workspace split-pane layout clamps AI sidebar width and auto-collapses lef
   assert.equal(mobile.useCompactNavRow, true);
 });
 
+test('sine-wave aliasing and 1D Kalman filter math helpers obey Lect.09 and Lect.10 theorems', () => {
+  // Lect.09: safe sampling fs > 2f
+  const safe = computeSineAliasing(2.0, 5.0, Math.PI / 6);
+  assert.equal(safe.status, 'safe');
+  assert.equal(safe.aliasedFreq, 2.0);
+  assert.equal(safe.phaseFlipped, false);
 
+  // Lect.09: critical half-period fs = 2f
+  const crit = computeSineAliasing(2.5, 5.0, Math.PI / 6);
+  assert.equal(crit.status, 'critical');
 
+  // Lect.09: aliased negative fold (f=8Hz, fs=10Hz -> f1=2Hz, phase1 = pi - phi)
+  const phi = Math.PI / 6;
+  const aliased = computeSineAliasing(8.0, 10.0, phi);
+  assert.equal(aliased.status, 'aliased');
+  assert.ok(Math.abs(aliased.aliasedFreq - 2.0) < 1e-6);
+  assert.equal(aliased.phaseFlipped, true);
+  assert.ok(Math.abs(aliased.aliasedPhase - (Math.PI - phi)) < 1e-6);
+  // Sample points must match identically for all integer n
+  for (let n = 0; n < 10; n++) {
+    const t = n / 10.0;
+    const orig = Math.sin(2 * Math.PI * 8.0 * t + phi);
+    const fake = Math.sin(2 * Math.PI * aliased.aliasedFreq * t + aliased.aliasedPhase);
+    assert.ok(Math.abs(orig - fake) < 1e-9, `Sample mismatch at n=${n}`);
+  }
 
+  // Lect.10: 1D Kalman steady-state algebraic Riccati P^2 + Q*P - Q*R = 0 and MSE reduction
+  const q = 0.08;
+  const r = 0.8;
+  const sim = simulateKalman1D(q, r);
+  const riccatiResidual = sim.steadyVariance ** 2 + q * sim.steadyVariance - q * r;
+  assert.ok(Math.abs(riccatiResidual) < 1e-9, `Riccati residual too large: ${riccatiResidual}`);
+  assert.ok(sim.kfMse < sim.rawMse, `Expected Kalman MSE (${sim.kfMse}) < raw MSE (${sim.rawMse})`);
 
+  // Higher R (noisier sensor) lowers steady-state Kalman gain K
+  const simHighR = simulateKalman1D(q, 2.4);
+  assert.ok(simHighR.steadyGain < sim.steadyGain);
+});

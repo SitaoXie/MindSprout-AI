@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import type { WidgetId } from '../types/learning';
+import { computeSineAliasing, simulateKalman1D } from '../utils/signalLab';
 
 function hb(p: number): number {
   if (p <= 1e-6 || p >= 1 - 1e-6) return 0;
@@ -908,6 +909,295 @@ const MdlTradeoffWidget: React.FC = () => {
   );
 };
 
+/**
+ * 8. Sine-Wave Sampling Theorem & Aliasing Visualizer (for U09)
+ */
+const SamplingAliasingWidget: React.FC = () => {
+  const [signalFreq, setSignalFreq] = useState(3.2);
+  const [sampleRate, setSampleRate] = useState(4.0);
+  const phase = Math.PI / 6;
+
+  const info = useMemo(() => computeSineAliasing(signalFreq, sampleRate, phase), [signalFreq, sampleRate]);
+
+  const width = 420;
+  const height = 205;
+  const padL = 36;
+  const padR = 14;
+  const padT = 18;
+  const padB = 30;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+  const tMax = 1.0;
+
+  const toX = (t: number) => padL + (t / tMax) * plotW;
+  const toY = (v: number) => padT + ((1.2 - v) / 2.4) * plotH;
+
+  const { origPath, aliasPath, samples } = useMemo(() => {
+    const oPts: string[] = [];
+    const aPts: string[] = [];
+    for (let i = 0; i <= 200; i++) {
+      const t = (tMax * i) / 200;
+      const yOrig = Math.sin(2 * Math.PI * signalFreq * t + phase);
+      const yAlias = Math.sin(2 * Math.PI * info.aliasedFreq * t + info.aliasedPhase);
+      oPts.push(`${i === 0 ? 'M' : 'L'}${toX(t).toFixed(1)},${toY(yOrig).toFixed(1)}`);
+      aPts.push(`${i === 0 ? 'M' : 'L'}${toX(t).toFixed(1)},${toY(yAlias).toFixed(1)}`);
+    }
+    const pts: Array<{ t: number; y: number }> = [];
+    const step = 1 / sampleRate;
+    for (let n = 0; n * step <= tMax + 1e-6; n++) {
+      const t = n * step;
+      pts.push({ t, y: Math.sin(2 * Math.PI * signalFreq * t + phase) });
+    }
+    return { origPath: oPts.join(' '), aliasPath: aPts.join(' '), samples: pts };
+  }, [signalFreq, sampleRate, info.aliasedFreq, info.aliasedPhase]);
+
+  const statusBadge =
+    info.status === 'safe'
+      ? { text: '满足奈奎斯特条件 · 无混叠', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50/70' }
+      : info.status === 'critical'
+        ? { text: '临界半周期 Δ = 1/(2f) · 不可唯一重构', cls: 'text-amber-800 border-amber-200 bg-amber-50/70' }
+        : { text: '欠抽样混叠 · 高频伪装成低频波', cls: 'text-rose-700 border-rose-200 bg-rose-50/70' };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+      <div className="lg:col-span-7">
+        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto bg-white rounded border border-slate-200">
+          {[-1, 0, 1].map((v) => (
+            <g key={v}>
+              <line
+                x1={padL}
+                y1={toY(v)}
+                x2={width - padR}
+                y2={toY(v)}
+                stroke={v === 0 ? '#CBD5E1' : '#E2E8F0'}
+                strokeDasharray={v === 0 ? undefined : '3 3'}
+              />
+              <text x={padL - 7} y={toY(v) + 3.5} textAnchor="end" fontSize="9.5" fill="#64748B" className="font-mono">
+                {v}
+              </text>
+            </g>
+          ))}
+          <path d={origPath} fill="none" stroke="#94A3B8" strokeWidth="1.6" strokeDasharray="4 3" />
+          <path
+            d={aliasPath}
+            fill="none"
+            stroke={info.status === 'safe' ? '#059669' : '#E11D48'}
+            strokeWidth="2.3"
+          />
+          {samples.map((s, idx) => (
+            <g key={idx}>
+              <line x1={toX(s.t)} y1={toY(0)} x2={toX(s.t)} y2={toY(s.y)} stroke="#0284C7" strokeWidth="1.2" opacity="0.65" />
+              <circle cx={toX(s.t)} cy={toY(s.y)} r="3.6" fill="#0284C7" stroke="#FFFFFF" strokeWidth="1" />
+            </g>
+          ))}
+          <text x={padL + plotW / 2} y={height - 7} textAnchor="middle" fontSize="9.5" fill="#475569">
+            时间 t ∈ [0, 1] s（采样间隔 Δ = {info.delta.toFixed(2)} s，折叠频率 f_s/2 = {info.foldFreq.toFixed(1)} Hz）
+          </text>
+        </svg>
+        <div className="mt-2 flex flex-wrap gap-4 text-xs text-slate-600">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-4 border-t-2 border-dashed border-slate-400 inline-block" /> 原连续正弦波 ({signalFreq.toFixed(1)} Hz)
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className={`h-0.5 w-4 inline-block ${info.status === 'safe' ? 'bg-emerald-600' : 'bg-rose-600'}`} />
+            {info.status === 'safe' ? '无失真重构波' : `混叠伪装波 (${info.aliasedFreq.toFixed(1)} Hz)`}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-sky-600 inline-block" /> 离散抽样点 s(nΔ)
+          </span>
+        </div>
+      </div>
+
+      <div className="lg:col-span-5 space-y-3">
+        <div>
+          <div className="flex justify-between text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="samp-f">信号频率 f</label>
+            <span className="font-mono tabular-nums text-sky-700 font-semibold">{signalFreq.toFixed(1)} Hz</span>
+          </div>
+          <input
+            id="samp-f"
+            type="range"
+            min={0.5}
+            max={5.0}
+            step={0.1}
+            value={signalFreq}
+            onChange={(e) => setSignalFreq(Number(e.target.value))}
+            className="w-full accent-sky-600 cursor-pointer"
+          />
+        </div>
+
+        <div>
+          <div className="flex justify-between text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="samp-fs">抽样频率 f_s = 1/Δ</label>
+            <span className="font-mono tabular-nums text-sky-700 font-semibold">{sampleRate.toFixed(1)} Hz</span>
+          </div>
+          <input
+            id="samp-fs"
+            type="range"
+            min={1.5}
+            max={10.0}
+            step={0.1}
+            value={sampleRate}
+            onChange={(e) => setSampleRate(Number(e.target.value))}
+            className="w-full accent-sky-600 cursor-pointer"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 text-center">
+          <div className="rounded border border-slate-200 bg-white p-2">
+            <div className="text-[11px] text-slate-500">奈奎斯特率 2f</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-slate-900">{info.nyquistRate.toFixed(1)} Hz</div>
+          </div>
+          <div className={`rounded border p-2 ${info.status === 'safe' ? 'border-emerald-200 bg-emerald-50/50' : 'border-rose-200 bg-rose-50/50'}`}>
+            <div className={`text-[11px] ${info.status === 'safe' ? 'text-emerald-700' : 'text-rose-700'}`}>重构表观频率</div>
+            <div className={`font-mono text-sm font-semibold tabular-nums ${info.status === 'safe' ? 'text-emerald-900' : 'text-rose-900'}`}>
+              {info.aliasedFreq.toFixed(1)} Hz
+            </div>
+          </div>
+        </div>
+
+        <p className={`rounded border px-3 py-2 text-xs leading-relaxed ${statusBadge.cls}`}>
+          <strong className="font-semibold">{statusBadge.text}</strong>：
+          {info.status === 'safe'
+            ? `当前 f_s = ${sampleRate.toFixed(1)} > 2f = ${info.nyquistRate.toFixed(1)} Hz，所有离散蓝点唯一锁定原始正弦波。`
+            : info.status === 'critical'
+              ? `恰好落在临界点 f_s = 2f，不同振幅与初相可产生完全相同的离散蓝点，违反严格不等式 Δ < 1/(2f)。`
+              : `蓝点同时完美落在 ${info.aliasedFreq.toFixed(1)} Hz 的红线上${info.phaseFlipped ? '（且因负折返触发了相位翻转 φ₁ = π − φ）' : ''}，把 f_s 拖到 ${(info.nyquistRate + 0.1).toFixed(1)} Hz 以上即可消除混叠！`}
+        </p>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * 9. 1D Scalar Kalman Filter Interactive Lab (for U10)
+ */
+const Kalman1DWidget: React.FC = () => {
+  const [processQ, setProcessQ] = useState(0.08);
+  const [measureR, setMeasureR] = useState(0.8);
+
+  const sim = useMemo(() => simulateKalman1D(processQ, measureR), [processQ, measureR]);
+
+  const width = 420;
+  const height = 210;
+  const padL = 36;
+  const padR = 14;
+  const padT = 16;
+  const padB = 30;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const yMin = -3.4;
+  const yMax = 3.8;
+  const nMax = sim.points.length - 1;
+  const toX = (k: number) => padL + (k / nMax) * plotW;
+  const toY = (v: number) => padT + (1 - (Math.max(yMin, Math.min(yMax, v)) - yMin) / (yMax - yMin)) * plotH;
+
+  const truthPath = sim.points.map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.k).toFixed(1)},${toY(pt.truth).toFixed(1)}`).join(' ');
+  const kfPath = sim.points.map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.k).toFixed(1)},${toY(pt.estimate).toFixed(1)}`).join(' ');
+
+  const regimeNote =
+    sim.steadyGain > 0.72
+      ? '高增益区（信任观测）：K_∞ 偏大，估计几乎紧贴带噪传感器读数，响应快但噪声抑制弱。'
+      : sim.steadyGain < 0.18
+        ? '低增益区（信任模型）：K_∞ 很小，曲线极其平滑但面对真实状态拐点会产生明显追踪滞后。'
+        : '均衡融合区：卡尔曼增益按 Q 与 R 的比值自动折中，既滤掉大部分观测抖动，又紧跟状态轨迹。';
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+      <div className="lg:col-span-7">
+        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto bg-white rounded border border-slate-200">
+          {[-2, 0, 2].map((v) => (
+            <g key={v}>
+              <line x1={padL} y1={toY(v)} x2={width - padR} y2={toY(v)} stroke="#E2E8F0" strokeDasharray="3 3" />
+              <text x={padL - 7} y={toY(v) + 3.5} textAnchor="end" fontSize="9.5" fill="#64748B" className="font-mono">
+                {v}
+              </text>
+            </g>
+          ))}
+          {sim.points.map((pt) => (
+            <circle key={pt.k} cx={toX(pt.k)} cy={toY(pt.measurement)} r="2.6" fill="#F59E0B" opacity="0.72" />
+          ))}
+          <path d={truthPath} fill="none" stroke="#64748B" strokeWidth="1.8" strokeDasharray="4 3" />
+          <path d={kfPath} fill="none" stroke="#0284C7" strokeWidth="2.4" />
+          <text x={padL + plotW / 2} y={height - 7} textAnchor="middle" fontSize="9.5" fill="#475569">
+            离散时间步 k = 0 … {nMax}（标量状态空间 Φ = 1, H = 1）
+          </text>
+        </svg>
+        <div className="mt-2 flex flex-wrap gap-4 text-xs text-slate-600">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-4 border-t-2 border-dashed border-slate-500 inline-block" /> 真实状态 x_k
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-amber-500 inline-block" /> 带噪观测 z_k
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-4 bg-sky-600 inline-block" /> 卡尔曼滤波估计 x̂_(k|k)
+          </span>
+        </div>
+      </div>
+
+      <div className="lg:col-span-5 space-y-3">
+        <div>
+          <div className="flex justify-between text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="kf-q">过程噪声方差 Q（模型不确定性）</label>
+            <span className="font-mono tabular-nums text-sky-700 font-semibold">{processQ.toFixed(2)}</span>
+          </div>
+          <input
+            id="kf-q"
+            type="range"
+            min={0.01}
+            max={1.5}
+            step={0.01}
+            value={processQ}
+            onChange={(e) => setProcessQ(Number(e.target.value))}
+            className="w-full accent-sky-600 cursor-pointer"
+          />
+        </div>
+
+        <div>
+          <div className="flex justify-between text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="kf-r">观测噪声方差 R（传感器抖动）</label>
+            <span className="font-mono tabular-nums text-amber-700 font-semibold">{measureR.toFixed(2)}</span>
+          </div>
+          <input
+            id="kf-r"
+            type="range"
+            min={0.05}
+            max={2.5}
+            step={0.05}
+            value={measureR}
+            onChange={(e) => setMeasureR(Number(e.target.value))}
+            className="w-full accent-amber-600 cursor-pointer"
+          />
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="rounded border border-sky-200 bg-sky-50/50 p-2">
+            <div className="text-[11px] text-sky-700">稳态增益 K_∞</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-sky-950">{sim.steadyGain.toFixed(3)}</div>
+          </div>
+          <div className="rounded border border-slate-200 bg-white p-2">
+            <div className="text-[11px] text-slate-500">原始观测 MSE</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-slate-800">{sim.rawMse.toFixed(3)}</div>
+          </div>
+          <div className="rounded border border-emerald-200 bg-emerald-50/50 p-2">
+            <div className="text-[11px] text-emerald-700">滤波后 MSE</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-emerald-900">{sim.kfMse.toFixed(3)}</div>
+          </div>
+        </div>
+
+        <p className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-700">
+          {regimeNote} 当前稳态后验方差 P_∞ = <span className="font-mono font-semibold">{sim.steadyVariance.toFixed(3)}</span>
+          {sim.mseReductionPct >= 0
+            ? `，滤波使均方误差降低 ${sim.mseReductionPct.toFixed(1)}%。`
+            : '（当前 Q 相对变化率过小导致滞后误差高于观测噪声，可适当调大 Q）。'}
+        </p>
+      </div>
+    </div>
+  );
+};
+
 interface InteractiveWidgetHostProps {
   widgetId: WidgetId;
 }
@@ -941,6 +1231,14 @@ const WIDGET_META: Record<WidgetId, { title: string; subtitle: string }> = {
     title: '交互沙盒 · 矩形脉冲与 sinc 频谱的时频尺度对偶',
     subtitle: '压缩或拉宽时域脉冲，观察频谱主瓣的反向缩放',
   },
+  'sampling-aliasing': {
+    title: '交互沙盒 · 正弦波抽样定理与频谱混叠折返实验室',
+    subtitle: '调节信号频率 f 与抽样率 f_s，直观看见欠抽样混叠伪装波与严格奈奎斯特界 f_s > 2f',
+  },
+  'kalman-1d': {
+    title: '交互沙盒 · 一维卡尔曼滤波预测–校正与增益权衡实验室',
+    subtitle: '调节过程噪声方差 Q 与观测噪声方差 R，实时观察稳态增益 K_∞ 与均方误差降噪效果',
+  },
 };
 
 export const InteractiveWidgetHost: React.FC<InteractiveWidgetHostProps> = ({ widgetId }) => {
@@ -972,6 +1270,8 @@ export const InteractiveWidgetHost: React.FC<InteractiveWidgetHostProps> = ({ wi
         {widgetId === 'fisher-crb' && <FisherCrbWidget />}
         {widgetId === 'mdl-tradeoff' && <MdlTradeoffWidget />}
         {widgetId === 'fourier-pulse' && <FourierPulseWidget />}
+        {widgetId === 'sampling-aliasing' && <SamplingAliasingWidget />}
+        {widgetId === 'kalman-1d' && <Kalman1DWidget />}
       </div>
     </section>
   );

@@ -7,7 +7,9 @@ export type WidgetId =
   | 'rate-distortion'
   | 'fisher-crb'
   | 'mdl-tradeoff'
-  | 'fourier-pulse';
+  | 'fourier-pulse'
+  | 'sampling-aliasing'
+  | 'kalman-1d';
 
 export type ExerciseType = 'choice' | 'multi' | 'calculation' | 'proof';
 

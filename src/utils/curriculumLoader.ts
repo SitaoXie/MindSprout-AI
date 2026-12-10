@@ -195,74 +195,68 @@ export function mergeCurriculum(builtIn: Chapter[], customChapters: Chapter[]): 
 }
 
 /**
- * Ready-to-edit JSON template for the user to add Lect.09 (e.g., Sampling Theorem / Kalman Filter).
+ * Ready-to-edit JSON template for the user to add future lectures (U11+).
  */
 export function getCustomChapterTemplate(): string {
   const sample = {
-    id: 'ch09-sampling-kalman',
-    order: 9,
-    code: 'U09',
-    moduleTitle: '阶段四 · 自定义扩展单元',
-    title: '抽样定理与离散傅里叶变换（模板示例）',
-    subtitle: 'Nyquist-Shannon 采样定理、混叠效应与 DFT/FFT 核心直觉',
-    prerequisites: ['ch08'],
+    id: 'ch11-custom-topic',
+    order: 11,
+    code: 'U11',
+    moduleTitle: '阶段五 · 自定义扩展单元',
+    title: '小波分析与时频局部化（模板示例）',
+    subtitle: '短时傅里叶变换（STFT）、海森堡不确定性与多分辨率小波基',
+    prerequisites: ['ch10'],
     units: [
       {
-        id: 'ch09-u1',
-        title: '奈奎斯特-香农采样定理与混叠边界',
-        subtitle: '连续信号无失真离散化的临界采样率 $f_s > 2B$',
+        id: 'ch11-u1',
+        title: '短时傅里叶变换与时频分辨率权衡',
+        subtitle: '固定窗宽的局限与多分辨率分析的动机',
         difficulty: 2,
-        estimatedMinutes: 12,
-        oneLiner: '当采样频率满足 $f_s > 2 f_{\\max}$ 时，带限信号可由离散样点通过 $\\text{sinc}$ 插值完全无损重构。',
-        intuition: '时域抽样等价于频域周期延拓；若采样不够密，频谱拷贝彼此重叠（混叠），高频信息就会伪装成低频且不可逆。',
+        estimatedMinutes: 10,
+        oneLiner: '短时傅里叶变换通过加窗截取局部信号换取时间定位，但受海森堡不确定性原理制约，时宽与频宽的乘积存在严格下界。',
+        intuition: '用窄窗看清瞬时爆裂音的时间点却分不清音高，用宽窗测准音高却糊掉了发生时刻——小波分析通过高频用窄窗、低频用宽窗打破这一僵局。',
         formalContent:
-          '设连续信号 $x(t)$ 频带受限于 $|f| \\le B$，以周期 $T_s = 1/f_s$ 均匀采样，若 $f_s > 2B$，则有香农插值重构公式：\n\n$$x(t) = \\sum_{n=-\\infty}^{\\infty} x(nT_s) \\,\\text{sinc}\\!\\left(\\frac{t - nT_s}{T_s}\\right)$$\n\n其中临界频率 $f_N = 2B$ 称为 **Nyquist 率**。',
+          '对信号 $x(t)$ 加平移窗函数 $w(t-\\tau)$ 得短时傅里叶变换：\n\n$$\\text{STFT}_x(\\tau, f) = \\int_{-\\infty}^{+\\infty} x(t) w^*(t - \\tau) e^{-i 2\\pi f t}\\,dt$$\n\n其时频不确定性满足 $\\Delta t \\cdot \\Delta f \\ge \\frac{1}{4\\pi}$。',
         workedExample: {
-          title: '快速判断采样频率是否混叠及折返频率',
-          question: '实信号 $x(t)=\\cos(600\\pi t)$ 以 $f_s = 500\\text{ Hz}$ 采样，是否满足无混叠条件？重构后的表观频率是多少？',
+          title: '比较窄窗与宽窗 STFT 的分辨率特点',
+          question: '若将高斯分析窗的时域标准差 $\\Delta t$ 缩小为原来的一半，频域分辨率 $\\Delta f$ 会如何变化？',
           steps: [
-            '由 $\\omega = 2\\pi f_0 = 600\\pi$ 得原始频率 $f_0 = 300\\text{ Hz}$，奈奎斯特率 $f_N = 2 f_0 = 600\\text{ Hz}$。',
-            '因 $f_s = 500 < 600\\text{ Hz}$，发生混叠；频谱拷贝搬移至 $|f_0 - f_s| = |300 - 500| = 200\\text{ Hz}$。',
+            '高斯窗恰好取到海森堡不确定性下界 $\\Delta t \\cdot \\Delta f = \\frac{1}{4\\pi}$。',
+            '时域标准差减半后，频域宽度必然加倍，因此时间定位更精但频率分辨变粗。',
           ],
-          takeaway: '先由 $\\omega = 2\\pi f$ 换算真实频率，再检查是否超过折叠频率 $f_s/2$。',
+          takeaway: 'STFT 窗宽一旦固定，全频带只能共用同一套时频网格。',
         },
         memoryCards: [
           {
-            name: '奈奎斯特无混叠条件',
-            formula: '$$f_s > 2 f_{\\max} = 2B$$',
-            condition: '严格带限信号；等于 $2B$ 可能采在全零相位',
-          },
-          {
-            name: '理想 $\\text{sinc}$ 重构公式',
-            formula: '$$x(t) = \\sum_{n=-\\infty}^{\\infty} x(nT_s)\\,\\text{sinc}\\!\\left(\\frac{t - nT_s}{T_s}\\right)$$',
-            condition: '对应频域理想低通滤波器截断',
+            name: '时频海森堡不确定性下界',
+            formula: '$$\\Delta t \\cdot \\Delta f \\ge \\frac{1}{4\\pi}$$',
+            condition: '高斯窗达到等号下界',
           },
         ],
         boundaryTraps: [
-          '严格带限信号在时域必然无限长；实际工程中必须先过抗混叠低通滤波器。',
-          '等于 $2B$ 时在特定相位（如 $\\sin(2\\pi B t)$ 恰好采在零点）会丢失全部信息，因此需严格大于 $2B$。',
+          '增大 FFT 补零点数只能平滑插值频谱外观，并不能突破窗宽决定的真实物理频率分辨率。',
         ],
-        feynmanPrompt: '请从“时域相乘 ↔ 频域卷积”的角度，向初学者解释为什么采样率低于 $2B$ 会发生混叠且无法事后滤波消除？',
+        feynmanPrompt: '为什么经典傅里叶变换无法区分“先响 440Hz 再响 880Hz”和“同时响两个音”？加窗 STFT 如何缓解这一问题？',
         feynmanRubric: [
-          '说明时域冲激串采样对应频域以 $f_s$ 为周期的频谱搬移叠加',
-          '说明 $f_s < 2B$ 导致相邻频谱拷贝重叠，破坏原始频谱形状',
+          '说明全局傅里叶变换对整个时间轴积分，丢失了频率出现的先后时刻',
+          '说明加窗局部变换在时频平面给出局部能量分布，但受时频测不准原理制约',
         ],
-        tags: ['采样定理', '混叠', '信号处理'],
+        tags: ['时频分析', '小波', '信号处理'],
       },
     ],
     exercises: [
       {
-        id: 'ch09-ex1',
-        unitId: 'ch09-u1',
+        id: 'ch11-ex1',
+        unitId: 'ch11-u1',
         type: 'calculation',
         difficulty: 2,
-        title: '最高频率与抗混叠最小采样率计算',
-        prompt: '已知实信号 $x(t) = \\cos(200\\pi t) + 3\\sin(500\\pi t)$，求无混叠重构所需的最小采样频率 $f_s$（单位：Hz），并说明若以 $f_s = 400\\text{ Hz}$ 采样，高频分量会混叠到多少 Hz？',
+        title: '高斯窗时频分辨率极限计算',
+        prompt: '某高斯分析窗的时域有效宽度 $\\Delta t = 0.01\\text{ s}$，根据海森堡下界求其最小可能频域宽度 $\\Delta f$（保留 $\\pi$）。',
         referenceAnswer:
-          '两分量频率分别为 $f_1 = 100\\text{ Hz}$、$f_2 = 250\\text{ Hz}$，故最高频率 $f_{\\max}=250\\text{ Hz}$，最小采样率需满足 $f_s > 2 f_{\\max} = 500\\text{ Hz}$。\n\n若以 $400\\text{ Hz}$ 采样，$250\\text{ Hz}$ 经周期延拓折返至 $|250 - 400| = 150\\text{ Hz}$。',
-        rubricPoints: ['正确换算角频率 $\\omega=2\\pi f$', '得出 $f_s > 500\\text{ Hz}$', '正确算出折返混叠频率 $150\\text{ Hz}$'],
-        hint: '注意 $\\cos(\\omega t) = \\cos(2\\pi f t)$，先除以 $2\\pi$ 得到 Hz。',
-        tags: ['采样定理', '混叠'],
+          '由高斯窗取到海森堡下界 $\\Delta t \\cdot \\Delta f = \\frac{1}{4\\pi}$，代入 $\\Delta t = 0.01\\text{ s}$ 得：\n$$\\Delta f = \\frac{1}{4\\pi \\times 0.01} = \\frac{25}{\\pi}\\text{ Hz}$$',
+        rubricPoints: ['写出不确定性下界 $\\Delta t \\cdot \\Delta f \\ge \\frac{1}{4\\pi}$', '正确代入算出 $\\frac{25}{\\pi}\\text{ Hz}$'],
+        hint: '直接将 $\\Delta t = 10^{-2}$ 代入 $\\Delta t \\cdot \\Delta f = \\frac{1}{4\\pi}$。',
+        tags: ['时频分析'],
       },
     ],
   };

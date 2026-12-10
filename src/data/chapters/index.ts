@@ -7,6 +7,8 @@ import { ch05 } from './ch05';
 import { ch06 } from './ch06';
 import { ch07 } from './ch07';
 import { ch08 } from './ch08';
+import { ch09 } from './ch09';
+import { ch10 } from './ch10';
 
 /**
  * Pedagogically optimized Curriculum Learning sequence (not bound to raw lecture order):
@@ -17,7 +19,9 @@ import { ch08 } from './ch08';
  * U05: 率失真、信息瓶颈与大模型幻觉 (Lect.05 — synthesizes compression + channel duality)
  * U06: 费舍尔信息、CRB与自然梯度 (Lect.07 — placed before MDL so Fisher geometric complexity clicks instantly)
  * U07: 最小描述长度原理 MDL (Lect.06a/b — synthesizes compression + KL + Fisher geometry)
- * U08: 数字信号处理：傅里叶分析与频谱 (Lect.08 — signal carrier & frequency domain)
+ * U08: 数字信号处理之一：傅里叶分析与频谱 (Lect.08 — signal carrier & frequency domain)
+ * U09: 数字信号处理之二：离散信号、抽样定理与 FFT (Lect.09 — discretization, Nyquist aliasing, DFT/FFT)
+ * U10: 卡尔曼滤波：正交投影与贝叶斯最优估计 (Lect.10 — state-space recursive MMSE filtering)
  */
 export const BUILT_IN_CHAPTERS: Chapter[] = [
   {
@@ -64,24 +68,40 @@ export const BUILT_IN_CHAPTERS: Chapter[] = [
     ...ch07,
     order: 6,
     code: 'U06',
-    moduleId: 'inference-signals',
-    moduleTitle: '阶段三 · 统计几何、归纳压缩与频谱',
+    moduleId: 'inference-geometry',
+    moduleTitle: '阶段三 · 统计几何与归纳压缩',
     prerequisites: ['ch02'],
   },
   {
     ...ch06,
     order: 7,
     code: 'U07',
-    moduleId: 'inference-signals',
-    moduleTitle: '阶段三 · 统计几何、归纳压缩与频谱',
+    moduleId: 'inference-geometry',
+    moduleTitle: '阶段三 · 统计几何与归纳压缩',
     prerequisites: ['ch04', 'ch07'],
   },
   {
     ...ch08,
     order: 8,
     code: 'U08',
-    moduleId: 'inference-signals',
-    moduleTitle: '阶段三 · 统计几何、归纳压缩与频谱',
+    moduleId: 'signals-filtering',
+    moduleTitle: '阶段四 · 信号频谱、抽样与最优滤波',
     prerequisites: ['ch01'],
+  },
+  {
+    ...ch09,
+    order: 9,
+    code: 'U09',
+    moduleId: 'signals-filtering',
+    moduleTitle: '阶段四 · 信号频谱、抽样与最优滤波',
+    prerequisites: ['ch08'],
+  },
+  {
+    ...ch10,
+    order: 10,
+    code: 'U10',
+    moduleId: 'signals-filtering',
+    moduleTitle: '阶段四 · 信号频谱、抽样与最优滤波',
+    prerequisites: ['ch07', 'ch09'],
   },
 ];
