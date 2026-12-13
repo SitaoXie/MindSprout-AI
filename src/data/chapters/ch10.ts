@@ -85,6 +85,7 @@ $$\\begin{cases} x_{k+1} = \\Phi_k x_k + u_k \\quad &(\\text{状态转移方程}
         '指出状态转移矩阵 $\\Phi$ 在位置与速度之间建立相关性（$P$ 的非对角项非零），从而通过卡尔曼增益把位置新息传递给速度',
       ],
       tags: ['卡尔曼滤波', '状态空间', 'EKF/UKF'],
+      widgetId: 'kalman-loop',
     },
     {
       id: 'ch10-u2',
@@ -94,7 +95,9 @@ $$\\begin{cases} x_{k+1} = \\Phi_k x_k + u_k \\quad &(\\text{状态转移方程}
       estimatedMinutes: 16,
       oneLiner: '卡尔曼最初并非从贝叶斯、而是从希尔伯特空间**正交投影**导出滤波方程：把新观测 $z_k$ 减去旧预测 $H_k\\hat{x}_{k|k-1}$ 得到与全部旧历史正交的**新息（Innovation）**，再按正交投影直和叠加修正估计。',
       intuition: '想象你在三维空间找一个向量 $\\beta$ 在平面 $\\mathcal{Y}$ 上的最近影子 $\\hat{\\beta}$：误差向量 $\\beta - \\hat{\\beta}$ 必须垂直（正交）于整个观测平面 $\\mathcal{Y}$！如果又来了一条新信息 $y_2$，先用施密特正交化把 $y_2$ 里已经被旧平面 $\\mathcal{Y}_1$ 解释过的部分减掉，剩下的纯“意外惊喜”就是**新息** $\\tilde{y}_2$，只需沿着这个正交方向补投影一次即可，绝不用推倒重来！',
-      formalContent: `### 1. 无先验的最小方差无偏线性估计（Gauss–Markov / BLUE）
+      formalContent: `> **不用死背一堆矩阵符号！本节只记 3 个几何直觉**：① 无先验（BLUE）要强加 $KW=I$ 无偏约束；② 有先验（LMMSE）直接做正交投影 $(\\beta - \\hat{\\beta}) \\perp \\mathcal{Y}$；③ 递推不用重算历史，只把“意外惊喜”新息 $\\tilde{y}_2 = y_2 - \\hat{y}_2$ 单独投影叠加即可。
+
+### 1. 无先验的最小方差无偏线性估计（Gauss–Markov / BLUE）
 观测模型 $y = W\\beta + \\varepsilon$，其中 $\\beta \\in \\mathbb{R}^m$ 未知（无先验分布），$\\mathbb{E}[\\varepsilon] = 0,\\; \\mathbb{E}[\\varepsilon\\varepsilon^T] = Q > 0$。寻求线性估计 $\\hat{\\beta} = Ky$ 使均方误差最小：
 $$\\mathbb{E}\\|\\hat{\\beta} - \\beta\\|^2 = \\|KW\\beta - \\beta\\|^2 + \\operatorname{Tr}(KQK^T)$$
 为消除第一项对未知真值 $\\beta$ 的依赖，必须施加**无偏约束 $KW = I$**（即 $\\mathbb{E}[\\hat{\\beta}] = \\beta$），问题化为带权最小范数问题 $\\min_K \\operatorname{Tr}(KQK^T)\\text{ s.t. }KW = I$。
@@ -167,7 +170,9 @@ $$P_{k+1} = \\Phi_k P_k \\left\\{I - H_k^T (H_k P_k H_k^T + R_k)^{-1} H_k P_k\\r
       estimatedMinutes: 15,
       oneLiner: '在贝叶斯框架下，卡尔曼滤波是递推概率密度“Chapman–Kolmogorov 预测 + Bayes 后验更新”在线性高斯模型下的精确闭式解：高斯先验与高斯似然的精度矩阵直接相加，经 Woodbury 引理即化为标准五步方程。',
       intuition: '贝叶斯视角把状态估计看成一团“概率云”（高斯钟形曲线）：**预测步**让云团按动力学漂移并因为过程噪声 $Q$ 变得更胖更模糊；**更新步**拿来传感器给出的另一团云（方差 $R$），把两团高斯云相乘，结果变成一团更瘦、更确定的新云——谁的方差小，合并后的云心就更靠近谁！',
-      formalContent: `### 1. 一般递推贝叶斯滤波两步框架（Lect.10 第 4 节）
+      formalContent: `> **不用死背！做题只抓标量口诀 + 1 条矩阵引理**：标量口诀「**预测加 $Q$，增益算 $\\frac{P}{P+R}$，更新按残差加权，方差乘 $(1-K)$**」；矩阵推导就靠「高精度相加 $P_{k|k}^{-1}=P_{k|k-1}^{-1}+H^TR^{-1}H$ + Woodbury 引理」。
+
+### 1. 一般递推贝叶斯滤波两步框架（Lect.10 第 4 节）
 记截至时刻 $k$ 的观测序列 $Z_k = \\{z_0, \\dots, z_k\\}$，目标是在线递推后验概率密度 $p(x_k \\mid Z_k)$：
 1. **预测步（Chapman–Kolmogorov 方程）**：利用状态一阶马尔可夫性 $p(x_k \\mid x_{k-1}, Z_{k-1}) = p(x_k \\mid x_{k-1})$：
    $$p(x_k \\mid Z_{k-1}) = \\int p(x_k \\mid x_{k-1})\\,p(x_{k-1} \\mid Z_{k-1})\\,dx_{k-1}$$
@@ -345,6 +350,54 @@ $$P_{k+1} = \\Phi_k P_k \\left\\{I - H_k^T (H_k P_k H_k^T + R_k)^{-1} H_k P_k\\r
       ],
       hint: '第 2 问的关键技巧是用定义把 $P_{k|k-1}H_k^T$ 替换成 $K_k(H_k P_{k|k-1}H_k^T + R_k)$，立刻两项抵消只剩 $K_k$！',
       tags: ['Woodbury引理', '贝叶斯滤波', '五步方程'],
+    },
+    {
+      id: 'ch10-ex6',
+      chapterId: 'ch10',
+      unitId: 'ch10-u1',
+      type: 'choice',
+      difficulty: 1,
+      title: '【概念速测】预测/滤波/平滑区分与隐状态观测耦合',
+      prompt: '在一维小车跟踪模型 $x_k = [p_k,\\; v_k]^T$ 中，GPS 仅能测量位置 $z_k = p_k + w_k$（$H = [1,\\; 0]$）。关于该卡尔曼滤波模型，下列说法正确的是：',
+      options: [
+        { id: 'A', text: '由于观测矩阵 $H$ 第二列为 $0$，卡尔曼滤波完全无法利用 GPS 观测修正速度估计 $v_k$' },
+        { id: 'B', text: '给定截至时刻 $j$ 的观测 $Z_j$ 估计过去时刻 $x_k\\;(k < j)$ 的问题称为“平滑（Smoothing）”' },
+        { id: 'C', text: '标准卡尔曼滤波必须把历史上全部观测值 $z_0, z_1, \\dots, z_k$ 存入数组，每步重新做最小二乘拟合' },
+        { id: 'D', text: '当噪声非高斯（仅二阶矩白噪声）时，卡尔曼滤波会彻底失效，连线性估计里都不是最优的' },
+      ],
+      correctOptionIds: ['B'],
+      referenceAnswer:
+        '选 **B**。按估计时刻 $k$ 与观测截止时刻 $j$ 的关系：$k>j$ 为预测、$k=j$ 为滤波、$k<j$ 为平滑。\n- **A 错**：状态转移矩阵 $\\Phi$ 把位置与速度耦合，使协方差 $P_{k|k-1}$ 产生非零非对角项（位置-速度互协方差），从而增益 $K_k \\propto P_{k|k-1}H^T$ 第二分量非零，能隔山打牛修正速度；\n- **C 错**：卡尔曼滤波的精髓是递推（只存上一时刻的 $\\hat{x}$ 与 $P$）；\n- **D 错**：噪声非高斯时，KF 虽不再是全局非线性 MMSE 最优，但仍是**所有线性估计器中的最优（LMMSE）**。',
+      rubricPoints: [
+        '准确区分预测（$k>j$）、滤波（$k=j$）与平滑（$k<j$）',
+        '理解 $\\Phi$ 带来的非对角协方差耦合使未观测状态可被更新',
+      ],
+      hint: '想想“事后用后面的数据回头修正过去轨迹”叫什么？同时回想小车例题里速度是怎么被位置残差拉正的！',
+      tags: ['状态空间', '卡尔曼滤波'],
+    },
+    {
+      id: 'ch10-ex7',
+      chapterId: 'ch10',
+      unitId: 'ch10-u2',
+      type: 'choice',
+      difficulty: 1,
+      title: '【概念速测】正交新息与 Gauss–Markov / 最小方差估计核心区别',
+      prompt: '在从向量空间正交投影推导卡尔曼滤波的过程中，下列关于 BLUE、最小方差线性估计与新息（Innovation）的说法**正确**的是：',
+      options: [
+        { id: 'A', text: '无论 $\\beta$ 是否具有先验二阶矩，最小方差线性估计都必须强加无偏约束 $KW = I$' },
+        { id: 'B', text: '新息 $\\tilde{y}_2 = y_2 - \\hat{y}_2$ 与全部旧观测张成的子空间 $\\mathcal{Y}_1$ 严格正交，因此可直接在旧估计上叠加正交投影修正' },
+        { id: 'C', text: '每次收到新观测后，正交投影可能会让估计误差协方差 $P$ 变大' },
+        { id: 'D', text: '若 $\\hat{\\beta}$ 是 $\\beta$ 的最小方差线性估计，则 $T\\beta$ 的最优线性估计通常不等于 $T\\hat{\\beta}$' },
+      ],
+      correctOptionIds: ['B'],
+      referenceAnswer:
+        '选 **B**。正交新息 $\\tilde{y}_2 = y_2 - \\hat{y}_2$ 扣除了 $y_2$ 中已被历史子空间 $\\mathcal{Y}_1$ 解释的部分，因此 $\\tilde{y}_2 \\perp \\mathcal{Y}_1$，形成正交直和 $\\mathcal{Y}_1 \\oplus \\widetilde{\\mathcal{Y}}_2$，只需在旧估计上叠加对 $\\tilde{y}_2$ 的投影即可实现递推！\n- **A 错**：只有无先验的 Gauss–Markov（BLUE）需要强加 $KW=I$；有先验二阶矩时直接无约束正交投影；\n- **C 错**：正交投影由毕达哥拉斯减法决定，增加观测信息永远使误差协方差不增（$P_{k|k} \\preceq P_{k|k-1}$）；\n- **D 错**：Theorem 5.2 保证线性变换不变性 $\\widehat{T\\beta} = T\\hat{\\beta}$。',
+      rubricPoints: [
+        '理解新息与历史观测子空间正交是递推更新的几何根源',
+        '区分无先验 BLUE（需 $KW=I$）与有先验最小方差估计（无约束投影）',
+      ],
+      hint: '把新息想象成施密特正交化后垂直于旧平面的那一截向量，它让投影直接相加！',
+      tags: ['正交投影', '新息', 'Gauss-Markov'],
     },
   ],
 };

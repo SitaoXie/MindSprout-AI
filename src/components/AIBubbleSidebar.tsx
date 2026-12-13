@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowUpRight,
   Bot,
   ChevronDown,
@@ -54,6 +55,10 @@ import {
   getMaxAISidebarWidth,
   MIN_AI_SIDEBAR_WIDTH,
 } from '../utils/workspaceLayout';
+import {
+  computeNextAutoScrollLock,
+  shouldDetachAutoScrollOnWheel,
+} from '../utils/chatScroll';
 import { MarkdownMath } from './MarkdownMath';
 
 export interface ActiveAIContext {
@@ -149,9 +154,12 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [expandedThinkingIds, setExpandedThinkingIds] = useState<Record<string, boolean>>({});
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
-  const listEndRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const autoScrollLockedRef = useRef<boolean>(true);
+  const programmaticScrollRef = useRef<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastNonceRef = useRef<number>(0);
   const prevUnitKeyRef = useRef<string>(`${currentUnitMeta.chapterId}:${currentUnitMeta.unitId}`);
@@ -206,10 +214,80 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
     setActiveSessionId(matched?.id ?? null);
   }, [currentUnitMeta.chapterId, currentUnitMeta.unitId, sessions, streaming]);
 
-  useEffect(() => {
-    if (!historyOpen) {
-      listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  const scrollToBottomNow = useCallback((smooth = false) => {
+    const el = scrollContainerRef.current;
+    autoScrollLockedRef.current = true;
+    setShowJumpToBottom(false);
+    if (!el) return;
+    programmaticScrollRef.current = true;
+    if (smooth) {
+      let cleared = false;
+      const clearGuard = () => {
+        if (cleared) return;
+        cleared = true;
+        programmaticScrollRef.current = false;
+      };
+      el.addEventListener('scrollend', clearGuard, { once: true });
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      window.setTimeout(clearGuard, 800);
+    } else {
+      el.scrollTop = el.scrollHeight;
+      requestAnimationFrame(() => {
+        programmaticScrollRef.current = false;
+      });
     }
+  }, []);
+
+  const handleMessagesScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el || programmaticScrollRef.current) return;
+    const locked = computeNextAutoScrollLock({
+      metrics: {
+        scrollTop: el.scrollTop,
+        clientHeight: el.clientHeight,
+        scrollHeight: el.scrollHeight,
+      },
+    });
+    autoScrollLockedRef.current = locked;
+    setShowJumpToBottom(!locked);
+  };
+
+  const handleMessagesWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (shouldDetachAutoScrollOnWheel(e.deltaY)) {
+      programmaticScrollRef.current = false;
+      autoScrollLockedRef.current = false;
+      const el = scrollContainerRef.current;
+      if (el && el.scrollHeight > el.clientHeight + 8) {
+        setShowJumpToBottom(true);
+      }
+    }
+  };
+
+  const handleMessagesTouchStart = () => {
+    programmaticScrollRef.current = false;
+  };
+
+  const handleMessagesPointerDown = () => {
+    programmaticScrollRef.current = false;
+  };
+
+  // Snap to bottom when opening drawer, leaving history view, or switching conversations
+  useEffect(() => {
+    if (open && !historyOpen) {
+      scrollToBottomNow(false);
+    }
+  }, [open, historyOpen, activeSessionId, scrollToBottomNow]);
+
+  // Follow new streaming tokens ONLY while the user remains anchored near the bottom
+  useEffect(() => {
+    if (!open || historyOpen || !autoScrollLockedRef.current) return;
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    programmaticScrollRef.current = true;
+    el.scrollTop = el.scrollHeight;
+    requestAnimationFrame(() => {
+      programmaticScrollRef.current = false;
+    });
   }, [messages, open, historyOpen]);
 
   // Keyboard shortcut Cmd/Ctrl + K to toggle AI drawer
@@ -335,6 +413,8 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
 
     setActiveSessionId(targetSessionId);
     setHistoryOpen(false);
+    autoScrollLockedRef.current = true;
+    setShowJumpToBottom(false);
 
     const userMsg: AIMessage = {
       id: `u-${now}`,
@@ -983,7 +1063,16 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
             </div>
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 bg-[#F8FAFC]">
+          <div className="relative flex-1 min-h-0 flex flex-col bg-[#F8FAFC]">
+            <div
+              ref={scrollContainerRef}
+              onScroll={handleMessagesScroll}
+              onWheel={handleMessagesWheel}
+              onTouchStart={handleMessagesTouchStart}
+              onPointerDown={handleMessagesPointerDown}
+              aria-label="AI 对话消息列表"
+              className="flex-1 overflow-y-auto px-4 py-4 space-y-4"
+            >
             {messages.length === 0 ? (
               <div className="space-y-4 pt-2">
                 <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
@@ -1122,7 +1211,19 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
                 );
               })
             )}
-            <div ref={listEndRef} />
+            </div>
+
+            {showJumpToBottom && messages.length > 0 && (
+              <button
+                type="button"
+                onClick={() => scrollToBottomNow(!streaming)}
+                aria-label="回到底部查看最新输出"
+                className="absolute bottom-3 right-4 z-10 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-800 shadow-md backdrop-blur-xs hover:border-sky-500 hover:text-sky-800 transition-colors cursor-pointer"
+              >
+                <ArrowDown className="h-3.5 w-3.5 text-sky-700" />
+                <span>{streaming ? '正在输出 · 回到底部' : '回到底部'}</span>
+              </button>
+            )}
           </div>
         )}
 

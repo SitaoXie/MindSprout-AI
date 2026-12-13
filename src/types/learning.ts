@@ -1,14 +1,18 @@
 export type DifficultyLevel = 1 | 2 | 3;
 
 export type WidgetId =
+  | 'i-diagram'
   | 'entropy-bsc'
   | 'kl-asymmetry'
   | 'kraft-huffman'
+  | 'huffman-tree'
   | 'rate-distortion'
   | 'fisher-crb'
   | 'mdl-tradeoff'
+  | 'fourier-synth'
   | 'fourier-pulse'
   | 'sampling-aliasing'
+  | 'kalman-loop'
   | 'kalman-1d';
 
 export type ExerciseType = 'choice' | 'multi' | 'calculation' | 'proof';
@@ -51,6 +55,56 @@ export interface FormulaMemoryCard {
   name: string;
   formula: string;
   condition?: string;
+}
+
+export interface SymbolGlossaryItem {
+  symbol: string;
+  plainName: string;
+  meaning: string;
+}
+
+export interface CoreFormulaCard {
+  title: string;
+  formula: string;
+  oneLineRead: string;
+}
+
+export interface WarmupExample {
+  title: string;
+  setup: string;
+  steps: string[];
+  result: string;
+}
+
+export interface QuickCheckQuestion {
+  question: string;
+  options: { id: string; text: string }[];
+  correctOptionId: string;
+  explanation: string;
+}
+
+export interface UnitPedagogicalGuide {
+  prerequisiteTip: string;
+  coreFormulas: CoreFormulaCard[];
+  symbolGlossary: SymbolGlossaryItem[];
+  warmupExample: WarmupExample;
+  quickCheck: QuickCheckQuestion;
+}
+
+export interface ChapterVideoRec {
+  title: string;
+  creator: string;
+  platform: 'B站' | 'YouTube';
+  durationHint: string;
+  focus: string;
+  url: string;
+}
+
+export interface ChapterBridgeGuide {
+  fromPrevious: string;
+  chapterMission: string;
+  examPayoff: string;
+  videos: ChapterVideoRec[];
 }
 
 export interface KnowledgeUnit {

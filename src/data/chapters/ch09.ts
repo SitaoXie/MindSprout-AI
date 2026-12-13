@@ -97,7 +97,9 @@ export const ch09: Chapter = {
       estimatedMinutes: 15,
       oneLiner: '时域以间隔 $\\Delta$ 抽样等价于把原频谱 $X(f)$ 以 $1/\\Delta$ 为周期平移叠加：$X_\\Delta(f) = \\sum_{m=-\\infty}^{+\\infty} X(f + m/\\Delta)$；只要 $f_s = 1/\\Delta > 2f_N$，频谱拷贝互不交叠，即可经 sinc 内插无失真重构。',
       intuition: '把连续信号的频谱想象成画在纸带上的一座山峰（宽 $2f_N$）。抽样就是每隔距离 $f_s = 1/\\Delta$ 把这座山峰克隆一份叠在一起：只要间距 $f_s > 2f_N$，相邻山峰泾渭分明，用一把宽度为 $f_s$ 的理想低通剪刀一剪就完璧归赵；一旦 $f_s < 2f_N$，山脚彼此撞车叠加（混叠），就再也分不开了！',
-      formalContent: `### 1. 一般带限信号与复带限重构公式（Lect.09）
+      formalContent: `> **不用死背！做题只抓 2 条主线**：① 记住“时域抽样 = 频谱按 $f_s=1/\\Delta$ 周期平移叠加”；② 只要考“会不会混叠 / 最大抽取倍数”，立刻套 $f_s > 2f_N$（抽取时 $f_s/m > 2f_N$）。下面推导帮你知其所以然：
+
+### 1. 一般带限信号与复带限重构公式（Lect.09）
 若 $X(f) = 0$ 当 $f \\le f_0$ 或 $f \\ge f_0 + L$（带宽 $L$），将有限区间 $[f_0, f_0 + L]$ 上的 $X(f)$ 作傅里叶级数展开，取抽样间隔 $\\Delta = \\frac{1}{L}$，利用 $x(t)$ 为 $X(f)$ 的逆变换，立得：
 $$X(f) = \\Delta \\sum_{n=-\\infty}^{+\\infty} x(n\\Delta) e^{-i 2\\pi n\\Delta f}, \\quad f \\in [f_0, f_0 + L]$$
 $$x(t) = \\Delta \\sum_{n=-\\infty}^{+\\infty} x(n\\Delta) \\frac{e^{i 2\\pi(t - n\\Delta)f_0}\\left[e^{i 2\\pi(t - n\\Delta)L} - 1\\right]}{i 2\\pi (t - n\\Delta)}$$
@@ -176,7 +178,9 @@ $$X_\\Delta(f) = \\sum_{m=-\\infty}^{+\\infty} X\\!\\left(f + \\frac{m}{\\Delta}
       estimatedMinutes: 14,
       oneLiner: '滤波在频域是逐点乘法 $Y(f)=X(f)H(f)$、在时域是褶积 $y(t)=(x*h)(t)$；对有限长 $N=2^k$ 序列，Cooley–Tukey FFT 利用偶奇分解与旋转因子对称性将 DFT 复杂度从 $O(N^2)$ 降至 $O(N\\log_2 N)$。',
       intuition: '直接算 $N$ 点 DFT 像把 $N$ 个人两两握手算贡献，需要 $N^2$ 次操作；而 FFT 把序列按偶数位和奇数位拆成两半各自递归计算，再利用复平面单位根的半周反号对称性 $W_N^{l+N/2}=-W_N^l$ 像“蝴蝶翅膀”一样合并结果，瞬间把 $N=1024$ 点的百万次乘法砍成一万次！',
-      formalContent: `### 1. 信号滤波与褶积（卷积）
+      formalContent: `> **不用死背！做题只抓 2 条主线**：① 算余弦/指数序列的 DFT 绝不硬求和，直接用欧拉公式凑 IDFT 的 $\\frac{1}{N}$ 系数读答案；② 推导 FFT 蝶形就靠两句话——$W_N^2=W_{N/2}$ 和 $W_N^{l+N/2}=-W_N^l$。
+
+### 1. 信号滤波与褶积（卷积）
 设观测信号为有效信号加噪声 $x(t) = s(t) + n(t)$。若有效信号频带与噪声频带可分离，则在频域乘以滤波器响应 $H(f)$（有效频段取 $1$，噪声频段取 $0$）：
 $$Y(f) = X(f)\\cdot H(f) \\iff y(t) = (x * h)(t) = \\int_{-\\infty}^{+\\infty} h(\\tau)\\,x(t - \\tau)\\,d\\tau$$
 因此滤波有两条完全等价的实现路径：
@@ -343,6 +347,54 @@ $$Y(f) = X(f)\\cdot H(f) \\iff y(t) = (x * h)(t) = \\int_{-\\infty}^{+\\infty} h
       ],
       hint: '关键两步：$W_N^2 = W_{N/2}$ 化成两个半长 DFT，再用 $W_N^{N/2} = e^{-i\\pi} = -1$ 合并后半段！',
       tags: ['FFT', '蝶形运算', 'DFT'],
+    },
+    {
+      id: 'ch09-ex6',
+      chapterId: 'ch09',
+      unitId: 'ch09-u2',
+      type: 'choice',
+      difficulty: 1,
+      title: '【概念速测】频谱混叠折返频率直觉判断',
+      prompt: '某连续实正弦信号频率为 $f = 7\\text{ Hz}$，若采用采样率 $f_s = 10\\text{ Hz}$ 对其均匀抽样并送入截止频率为 $5\\text{ Hz}$ 的理想低通滤波器重构，重构出来的低频正弦波频率是多少？',
+      options: [
+        { id: 'A', text: '$7\\text{ Hz}$（只要大于 $f$ 就能无失真恢复）' },
+        { id: 'B', text: '$3\\text{ Hz}$（发生混叠，关于折叠边界 $5\\text{ Hz}$ 对称折返）' },
+        { id: 'C', text: '$2\\text{ Hz}$（按 $f_s - f - 1$ 折返）' },
+        { id: 'D', text: '$5\\text{ Hz}$（被低通滤波器截断到截止频率处）' },
+      ],
+      correctOptionIds: ['B'],
+      referenceAnswer:
+        '选 **B**。采样率 $f_s = 10\\text{ Hz}$ 的无混叠基带是 $[-5, 5]\\text{ Hz}$。由周期延拓叠加公式 $X_\\Delta(f) = \\sum_m X(f + m f_s)$，原频谱在 $+7\\text{ Hz}$ 与 $-7\\text{ Hz}$ 的脉冲向左/右搬移 $f_s = 10\\text{ Hz}$ 后分别落到 $-3\\text{ Hz}$ 与 $+3\\text{ Hz}$，因此理想低通重构出的是 **$3\\text{ Hz}$ 的假低频波**！（注意 $f_s > f$ 远远不够，必须严格满足 $f_s > 2f = 14\\text{ Hz}$。）',
+      rubricPoints: [
+        '识别基带边界为 $\\pm f_s/2 = \\pm 5\\text{ Hz}$',
+        '用 $|f - m f_s| = |7 - 10| = 3\\text{ Hz}$ 算出折返频率',
+      ],
+      hint: '把 $7\\text{ Hz}$ 减去采样率 $f_s = 10\\text{ Hz}$ 取绝对值，看看它折返落进了 $[-5, 5]\\text{ Hz}$ 的哪里！',
+      tags: ['抽样定理', '频谱混叠'],
+    },
+    {
+      id: 'ch09-ex7',
+      chapterId: 'ch09',
+      unitId: 'ch09-u3',
+      type: 'choice',
+      difficulty: 1,
+      title: '【概念速测】DFT 频率分辨率与 FFT 加速本质',
+      prompt: '关于有限长 $N=2^k$ 序列的 DFT 与 Cooley–Tukey FFT，下列理解最准确的是：',
+      options: [
+        { id: 'A', text: 'FFT 是 DFT 的近似加速算法，运算更快但结果与 DFT 存在微小误差' },
+        { id: 'B', text: '提高 DFT 频率分辨率（减小基频间隔 $d = \\frac{1}{N\\Delta}$）的本质是增大总观测时长 $T = N\\Delta$' },
+        { id: 'C', text: '在 $N$ 点 DFT 索引 $m = 0, 1, \\dots, N-1$ 中，$m = N-1$ 对应信号里的最高正频率' },
+        { id: 'D', text: 'FFT 把乘法量从 $O(N^2)$ 降到 $O(N)$，只靠省去了零元素乘法' },
+      ],
+      correctOptionIds: ['B'],
+      referenceAnswer:
+        '选 **B**。基频间隔 $d = \\frac{1}{N\\Delta} = \\frac{1}{T}$，因此想把两个靠得很近的频率分辨开，必须拉长总采样时间 $T$。\n- **A 错**：FFT 与 DFT 在数学上**完全精确等价**，毫无近似误差；\n- **C 错**：后半段索引 $m \\in (N/2, N-1]$ 存放的是搬移过来的**负频率**，$m = N-1$ 实际对应的是接近 $0$ 的负基频 $-d$；\n- **D 错**：FFT 复杂度是 $O(N\\log_2 N)$ 而非 $O(N)$，靠的是偶奇分治与旋转因子对称性 $W_N^{l+N/2}=-W_N^l$。',
+      rubricPoints: [
+        '明确 FFT 是精确等价算法，复杂度 $O(N\\log_2 N)$',
+        '掌握频率分辨率 $d = 1/(N\\Delta) = 1/T$',
+      ],
+      hint: '检查 $d = \\frac{1}{N\\Delta}$ 的分母 $N\\Delta$ 物理上代表什么量？',
+      tags: ['DFT', 'FFT'],
     },
   ],
 };

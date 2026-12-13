@@ -65,6 +65,7 @@ $$x(t) = \\sum_{n=-\\infty}^{\\infty} c_n e^{i 2\\pi n f_0 t}, \\qquad c_n = \\f
         '说明复指数形式把三角恒等式和时移/求导运算统一成了极简的指数乘法',
       ],
       tags: ['傅里叶级数', '频谱', 'ADC'],
+      widgetId: 'fourier-synth',
     },
     {
       id: 'ch08-u2',

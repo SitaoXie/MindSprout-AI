@@ -1,23 +1,32 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Eye, EyeOff, RotateCcw } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Eye, EyeOff, RotateCcw } from 'lucide-react';
 import type { FormulaMemoryCard } from '../types/learning';
 import { MarkdownMath } from './MarkdownMath';
 
 interface FormulaClozeDeckProps {
   unitId: string;
   cards: FormulaMemoryCard[];
+  defaultCollapsed?: boolean;
+  standalone?: boolean;
 }
 
-export const FormulaClozeDeck: React.FC<FormulaClozeDeckProps> = ({ unitId, cards }) => {
+export const FormulaClozeDeck: React.FC<FormulaClozeDeckProps> = ({
+  unitId,
+  cards,
+  defaultCollapsed = false,
+  standalone = false,
+}) => {
+  const [expanded, setExpanded] = useState(!defaultCollapsed);
   const [clozeActive, setClozeActive] = useState(true);
   const [revealedMap, setRevealedMap] = useState<Record<number, boolean>>({});
   const [masteredMap, setMasteredMap] = useState<Record<number, boolean>>({});
 
   useEffect(() => {
+    setExpanded(!defaultCollapsed);
     setClozeActive(true);
     setRevealedMap({});
     setMasteredMap({});
-  }, [unitId]);
+  }, [unitId, defaultCollapsed]);
 
   const masteredCount = Object.values(masteredMap).filter(Boolean).length;
 
@@ -30,11 +39,43 @@ export const FormulaClozeDeck: React.FC<FormulaClozeDeckProps> = ({ unitId, card
     setMasteredMap((prev) => ({ ...prev, [idx]: !prev[idx] }));
   };
 
+  const containerClass = standalone
+    ? 'rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3'
+    : 'mt-6 rounded-lg border border-slate-200 bg-slate-50/60 p-4 sm:p-5 space-y-3';
+
+  if (!expanded) {
+    return (
+      <section aria-label="闭卷公式默写自检" className={standalone ? 'rounded-xl border border-slate-200 bg-white' : 'mt-6 rounded-lg border border-slate-200 bg-slate-50/60'}>
+        <button
+          type="button"
+          aria-expanded={false}
+          onClick={() => setExpanded(true)}
+          className="flex w-full items-center justify-between gap-3 px-4 py-3.5 sm:px-5 text-left hover:bg-slate-50/80 transition-colors cursor-pointer rounded-xl"
+        >
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-slate-800">
+                考前 30 秒公式抽查（做完例题和随堂题后再自检）
+              </span>
+              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                共 {cards.length} 张 · 已默出 {masteredCount}/{cards.length}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+              不需要一开始死背，理解例题套路后再点开遮罩默写检验即可
+            </p>
+          </div>
+          <span className="shrink-0 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700">
+            展开抽查
+            <ChevronRight className="h-3.5 w-3.5" />
+          </span>
+        </button>
+      </section>
+    );
+  }
+
   return (
-    <section
-      aria-label="闭卷公式默写自检"
-      className="mt-6 rounded-lg border border-slate-200 bg-slate-50/60 p-4 sm:p-5 space-y-3"
-    >
+    <section aria-label="闭卷公式默写自检" className={containerClass}>
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80">
         <div>
           <div className="flex items-center gap-2">
@@ -76,6 +117,17 @@ export const FormulaClozeDeck: React.FC<FormulaClozeDeckProps> = ({ unitId, card
             >
               <RotateCcw className="h-3 w-3" />
               重置
+            </button>
+          )}
+          {defaultCollapsed && (
+            <button
+              type="button"
+              aria-expanded={true}
+              onClick={() => setExpanded(false)}
+              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-600 hover:bg-slate-100 cursor-pointer"
+            >
+              收起
+              <ChevronDown className="h-3 w-3" />
             </button>
           )}
         </div>

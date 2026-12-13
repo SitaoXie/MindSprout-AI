@@ -148,6 +148,7 @@ $$m \\equiv 1 \\pmod{D-1}$$`,
         '说明 $D$ 进制每次合并减少 $D-1$ 个节点，需在底层补零概率符号使剩余数满足 $m\\equiv 1\\pmod{D-1}$，避免顶层空枝浪费短码',
       ],
       tags: ['Huffman编码', '最优前缀码', '数据压缩'],
+      widgetId: 'huffman-tree',
     },
   ],
   exercises: [

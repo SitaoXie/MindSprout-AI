@@ -7,19 +7,23 @@ interface WorkedExampleBoxProps {
   unitId: string;
   example: WorkedExample;
   onAskAI?: (prompt: string) => void;
+  leadMode?: boolean;
+  standalone?: boolean;
 }
 
 export const WorkedExampleBox: React.FC<WorkedExampleBoxProps> = ({
   unitId,
   example,
   onAskAI,
+  leadMode = false,
+  standalone = false,
 }) => {
-  // Start collapsed (0 steps revealed) so learners attempt Step 1 actively before peeking
-  const [revealedCount, setRevealedCount] = useState(0);
+  const initialRevealed = leadMode ? Math.min(1, example.steps.length) : 0;
+  const [revealedCount, setRevealedCount] = useState(initialRevealed);
 
   useEffect(() => {
-    setRevealedCount(0);
-  }, [unitId]);
+    setRevealedCount(leadMode ? Math.min(1, example.steps.length) : 0);
+  }, [unitId, leadMode, example.steps.length]);
 
   const totalSteps = example.steps.length;
   const allRevealed = revealedCount >= totalSteps;
@@ -27,15 +31,21 @@ export const WorkedExampleBox: React.FC<WorkedExampleBoxProps> = ({
   return (
     <section
       aria-label="闭卷示范例题"
-      className="mt-6 rounded-lg border border-slate-200 bg-slate-50/70 p-4 sm:p-5 space-y-3.5"
+      className={
+        standalone
+          ? 'rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-3.5'
+          : 'mt-6 rounded-lg border border-slate-200 bg-slate-50/70 p-4 sm:p-5 space-y-3.5'
+      }
     >
       <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-slate-200/80">
         <div>
           <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-sky-800">
             <ListOrdered className="h-3.5 w-3.5" />
-            闭卷示范例题（Worked Example · 先默想一步再揭晓）
+            {leadMode
+              ? 'STEP 1 · 先用一道母题直接看懂公式怎么用'
+              : '闭卷示范例题（Worked Example · 先默想一步再揭晓）'}
           </div>
-          <h4 className="mt-1 text-sm font-semibold text-slate-950">
+          <h4 className="mt-1 text-sm sm:text-base font-semibold text-slate-950">
             <MarkdownMath content={example.title} inline className="text-slate-950" />
           </h4>
         </div>
@@ -67,7 +77,7 @@ export const WorkedExampleBox: React.FC<WorkedExampleBoxProps> = ({
       </div>
 
       {/* Problem statement */}
-      <div className="rounded-md border border-slate-200 bg-white p-3.5 text-sm">
+      <div className="rounded-md border border-slate-200 bg-slate-50/50 p-3.5 text-sm">
         <div className="text-[11px] font-semibold text-slate-500 mb-1">例题题干</div>
         <MarkdownMath content={example.question} compact />
       </div>
@@ -94,7 +104,7 @@ export const WorkedExampleBox: React.FC<WorkedExampleBoxProps> = ({
           >
             {revealedCount === 0
               ? `先在草稿纸上列出第 1 步，再点击揭晓（共 ${totalSteps} 步）`
-              : `揭晓第 ${revealedCount + 1} / ${totalSteps} 步 →`}
+              : `继续揭晓第 ${revealedCount + 1} / ${totalSteps} 步 →`}
           </button>
         )}
 

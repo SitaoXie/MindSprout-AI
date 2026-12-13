@@ -55,6 +55,20 @@ import {
 } from './workspaceLayout.ts';
 import { getCustomChapterTemplate, validateCustomChapter } from './curriculumLoader.ts';
 import { computeSineAliasing, simulateKalman1D } from './signalLab.ts';
+import {
+  cleanAcademicJargon,
+  extractFormalSectionTitles,
+  normalizeStudyFlowMode,
+  orderUnitInlineExercises,
+} from './studyFlow.ts';
+import {
+  computeNextAutoScrollLock,
+  isNearBottom,
+  shouldDetachAutoScrollOnWheel,
+} from './chatScroll.ts';
+import { buildHuffmanWalkthrough, computeGaussianFusion } from './visualMath.ts';
+import { CHAPTER_GUIDES } from '../data/chapterGuides.ts';
+import { getUnitGuide } from '../data/unitGuides.ts';
 import { BUILT_IN_CHAPTERS } from '../data/chapters/index.ts';
 import type { Chapter, Exercise, LearningState } from '../types/learning.ts';
 
@@ -917,4 +931,134 @@ test('sine-wave aliasing and 1D Kalman filter math helpers obey Lect.09 and Lect
   // Higher R (noisier sensor) lowers steady-state Kalman gain K
   const simHighR = simulateKalman1D(q, 2.4);
   assert.ok(simHighR.steadyGain < sim.steadyGain);
+});
+
+test('example-first studyFlow orders objective warm-ups first and every U09/U10 micro-unit has an inline objective drill', () => {
+  const u09 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U09')!;
+  const u10 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U10')!;
+
+  // Every micro-unit across all 10 chapters has >= 1 inline exercise
+  for (const ch of BUILT_IN_CHAPTERS) {
+    for (const u of ch.units) {
+      const ordered = orderUnitInlineExercises(ch.exercises, u.id);
+      assert.ok(ordered.length >= 1, `Unit ${u.id} should have >= 1 inline exercise`);
+    }
+  }
+
+  // Every micro-unit in U09 and U10 starts with a fast objective warm-up (choice or multi)
+  for (const ch of [u09, u10]) {
+    for (const u of ch.units) {
+      const ordered = orderUnitInlineExercises(ch.exercises, u.id);
+      assert.ok(
+        ordered[0].type === 'choice' || ordered[0].type === 'multi',
+        `Unit ${u.id} should lead inline drills with a fast objective warm-up, got ${ordered[0].type}`,
+      );
+    }
+  }
+
+  // Verify U10-u2 specifically leads with L1 choice (ch10-ex7) before L3 proof (ch10-ex4)
+  const u10u2Drills = orderUnitInlineExercises(u10.exercises, 'ch10-u2');
+  assert.deepEqual(
+    u10u2Drills.map((ex) => ex.id),
+    ['ch10-ex7', 'ch10-ex4'],
+  );
+
+  // Verify section heading extraction cleanly parses formalContent headings
+  const titles = extractFormalSectionTitles(u10.units[1].formalContent);
+  assert.equal(titles.length, 3);
+  assert.ok(titles[0].includes('Gauss–Markov'));
+});
+
+test('chatScroll detaches auto-follow when user scrolls up and re-attaches only near bottom', () => {
+  // Non-overflowing container stays pinned
+  assert.equal(isNearBottom({ scrollTop: 0, clientHeight: 500, scrollHeight: 420 }), true);
+
+  // Within default 48px threshold stays pinned
+  assert.equal(isNearBottom({ scrollTop: 960, clientHeight: 500, scrollHeight: 1500 }), true);
+
+  // Scrolled up more than 48px detaches auto-scroll
+  assert.equal(isNearBottom({ scrollTop: 800, clientHeight: 500, scrollHeight: 1500 }), false);
+  assert.equal(
+    computeNextAutoScrollLock({
+      metrics: { scrollTop: 800, clientHeight: 500, scrollHeight: 1500 },
+    }),
+    false,
+  );
+
+  // Upward wheel immediately detaches even if still within threshold
+  assert.equal(shouldDetachAutoScrollOnWheel(-12), true);
+  assert.equal(shouldDetachAutoScrollOnWheel(0), false);
+  assert.equal(shouldDetachAutoScrollOnWheel(24), false);
+  assert.equal(
+    computeNextAutoScrollLock({
+      metrics: { scrollTop: 1000, clientHeight: 500, scrollHeight: 1500 },
+      userScrolledUp: true,
+    }),
+    false,
+  );
+});
+
+test('all 10 chapters and all 25 micro-units have complete zero-to-one guided scaffolding and visual widgets', () => {
+  for (const ch of BUILT_IN_CHAPTERS) {
+    const chGuide = CHAPTER_GUIDES[ch.id];
+    assert.ok(chGuide, `Chapter ${ch.code} (${ch.id}) missing CHAPTER_GUIDES entry`);
+    assert.ok(chGuide.fromPrevious.length > 10);
+    assert.ok(chGuide.chapterMission.length > 10);
+    assert.ok(chGuide.videos.length >= 2, `Chapter ${ch.code} should have >= 2 curated video links`);
+    for (const v of chGuide.videos) {
+      assert.ok(v.url.startsWith('https://'), `Video URL must use https: ${v.url}`);
+    }
+
+    for (const u of ch.units) {
+      const uGuide = getUnitGuide(u.id);
+      assert.ok(uGuide, `Unit ${u.id} missing UNIT_GUIDES entry`);
+      assert.ok(uGuide.coreFormulas.length >= 1, `Unit ${u.id} needs >= 1 coreFormula`);
+      assert.ok(uGuide.symbolGlossary.length >= 2, `Unit ${u.id} needs >= 2 symbolGlossary items`);
+      assert.ok(uGuide.warmupExample.steps.length >= 2, `Unit ${u.id} needs >= 2 warmup steps`);
+      const validIds = new Set(uGuide.quickCheck.options.map((o) => o.id));
+      assert.ok(
+        validIds.has(uGuide.quickCheck.correctOptionId),
+        `Unit ${u.id} quickCheck correctOptionId must match an option`,
+      );
+    }
+  }
+
+  // Verify the 4 new visual diagrams are mounted on the target abstract units
+  const findUnit = (chCode: string, unitId: string) =>
+    BUILT_IN_CHAPTERS.find((c) => c.code === chCode)!.units.find((u) => u.id === unitId)!;
+  assert.equal(findUnit('U02', 'ch02-u1').widgetId, 'i-diagram');
+  assert.equal(findUnit('U03', 'ch04-u2').widgetId, 'huffman-tree');
+  assert.equal(findUnit('U08', 'ch08-u1').widgetId, 'fourier-synth');
+  assert.equal(findUnit('U10', 'ch10-u1').widgetId, 'kalman-loop');
+});
+
+test('studyFlow jargon cleaner, legacy mode migration, Huffman walkthrough, and Kalman Gaussian fusion work accurately', () => {
+  assert.equal(normalizeStudyFlowMode('example-first'), 'guided');
+  assert.equal(normalizeStudyFlowMode('theory-first'), 'overview');
+  assert.equal(normalizeStudyFlowMode('guided'), 'guided');
+  assert.equal(normalizeStudyFlowMode('overview'), 'overview');
+
+  const cleaned = cleanAcademicJargon('马尔可夫交集性质（Prop 2.12）与 Log-Sum 不等式（Thm 2.32）：$H(X)\\ge 0$');
+  assert.equal(cleaned.includes('Prop 2.12'), false);
+  assert.equal(cleaned.includes('Thm 2.32'), false);
+  assert.ok(cleaned.includes('$H(X)\\ge 0$'), 'LaTeX math must be preserved untouched');
+
+  // Huffman walkthrough produces optimal prefix-free codes meeting Kraft = 1 and H <= L < H + 1
+  const huff = buildHuffmanWalkthrough([
+    { label: 'A', prob: 0.4 },
+    { label: 'B', prob: 0.3 },
+    { label: 'C', prob: 0.2 },
+    { label: 'D', prob: 0.1 },
+  ]);
+  assert.equal(huff.steps.length, 4); // initial + 3 merges
+  assert.ok(Math.abs(huff.kraftSum - 1) < 1e-9);
+  assert.ok(Math.abs(huff.expectedLength - 1.9) < 1e-9);
+  assert.ok(huff.expectedLength >= huff.entropy && huff.expectedLength < huff.entropy + 1);
+
+  // Kalman 1D Gaussian fusion always yields posterior variance strictly smaller than both prior and measurement
+  const fused = computeGaussianFusion({ muPrior: 10, varPrior: 1, zMeas: 12, varMeas: 3 });
+  assert.ok(Math.abs(fused.kalmanGain - 0.25) < 1e-9);
+  assert.ok(Math.abs(fused.muPost - 10.5) < 1e-9);
+  assert.ok(Math.abs(fused.varPost - 0.75) < 1e-9);
+  assert.ok(fused.varPost < 1 && fused.varPost < 3);
 });

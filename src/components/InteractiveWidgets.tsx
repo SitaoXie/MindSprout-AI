@@ -2,6 +2,12 @@ import React, { useMemo, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import type { WidgetId } from '../types/learning';
 import { computeSineAliasing, simulateKalman1D } from '../utils/signalLab';
+import {
+  FourierSynthWidget,
+  HuffmanTreeWidget,
+  IDiagramWidget,
+  KalmanLoopWidget,
+} from './VisualDiagrams';
 
 function hb(p: number): number {
   if (p <= 1e-6 || p >= 1 - 1e-6) return 0;
@@ -1203,6 +1209,10 @@ interface InteractiveWidgetHostProps {
 }
 
 const WIDGET_META: Record<WidgetId, { title: string; subtitle: string }> = {
+  'i-diagram': {
+    title: '交互图解 · 信息度量 I-diagram 维恩图（点击任意区域看白话含义）',
+    subtitle: '拖动相关性滑块观察条件熵、互信息与联合熵的面积变化，一键切换三元异或门反例',
+  },
   'entropy-bsc': {
     title: '交互沙盒 · 二元熵与 BSC / BEC 信道容量对比',
     subtitle: '拖动参数实时观察翻转与擦除对信道容量的边界影响',
@@ -1214,6 +1224,10 @@ const WIDGET_META: Record<WidgetId, { title: string; subtitle: string }> = {
   'kraft-huffman': {
     title: '交互沙盒 · Kraft 预算与失配 KL 惩罚验证器',
     subtitle: '调整分布与码长，直观验证 L - H(p) = D(p‖r) + log₂(1/c)',
+  },
+  'huffman-tree': {
+    title: '交互图解 · Huffman 树一步步合并动画演示器',
+    subtitle: '点击「下一步合并」亲眼看最小概率节点如何长成最优前缀码树，实时对照香农熵下界',
   },
   'rate-distortion': {
     title: '交互沙盒 · 率失真函数 R(D) 下凸曲线与零码率边界',
@@ -1227,6 +1241,10 @@ const WIDGET_META: Record<WidgetId, { title: string; subtitle: string }> = {
     title: '交互沙盒 · 精细 MDL 奥卡姆剃刀与参数复杂度权衡',
     subtitle: '滑动模型维数 k 与样本量 n，实时观察拟合残差与参数复杂度 COMP_n 如何交叉定出最优模型',
   },
+  'fourier-synth': {
+    title: '交互图解 · 傅里叶时域波形拆解与双边频谱联动',
+    subtitle: '拖动直流与各次谐波振幅，直观体会“时域一团波形 ↔ 频域几根干净竖线”',
+  },
   'fourier-pulse': {
     title: '交互沙盒 · 矩形脉冲与 sinc 频谱的时频尺度对偶',
     subtitle: '压缩或拉宽时域脉冲，观察频谱主瓣的反向缩放',
@@ -1234,6 +1252,10 @@ const WIDGET_META: Record<WidgetId, { title: string; subtitle: string }> = {
   'sampling-aliasing': {
     title: '交互沙盒 · 正弦波抽样定理与频谱混叠折返实验室',
     subtitle: '调节信号频率 f 与抽样率 f_s，直观看见欠抽样混叠伪装波与严格奈奎斯特界 f_s > 2f',
+  },
+  'kalman-loop': {
+    title: '交互图解 · 卡尔曼滤波“预测 → 观测 → 高斯融合”一图秒懂',
+    subtitle: '拖动预测方差 P⁻ 与传感器抖动 R，直观看到融合后的绿色后验峰为什么永远比两边都更窄更准',
   },
   'kalman-1d': {
     title: '交互沙盒 · 一维卡尔曼滤波预测–校正与增益权衡实验室',
@@ -1246,7 +1268,7 @@ export const InteractiveWidgetHost: React.FC<InteractiveWidgetHostProps> = ({ wi
   const meta = WIDGET_META[widgetId];
 
   return (
-    <section className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 my-5">
+    <section className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 my-4">
       <div className="flex items-start justify-between gap-3 mb-3 pb-2.5 border-b border-slate-200/80">
         <div>
           <h4 className="text-sm font-semibold text-slate-900">{meta.title}</h4>
@@ -1263,14 +1285,18 @@ export const InteractiveWidgetHost: React.FC<InteractiveWidgetHostProps> = ({ wi
       </div>
 
       <div key={resetKey}>
+        {widgetId === 'i-diagram' && <IDiagramWidget />}
         {widgetId === 'entropy-bsc' && <EntropyBscWidget />}
         {widgetId === 'kl-asymmetry' && <KlAsymmetryWidget />}
         {widgetId === 'kraft-huffman' && <KraftHuffmanWidget />}
+        {widgetId === 'huffman-tree' && <HuffmanTreeWidget />}
         {widgetId === 'rate-distortion' && <RateDistortionWidget />}
         {widgetId === 'fisher-crb' && <FisherCrbWidget />}
         {widgetId === 'mdl-tradeoff' && <MdlTradeoffWidget />}
+        {widgetId === 'fourier-synth' && <FourierSynthWidget />}
         {widgetId === 'fourier-pulse' && <FourierPulseWidget />}
         {widgetId === 'sampling-aliasing' && <SamplingAliasingWidget />}
+        {widgetId === 'kalman-loop' && <KalmanLoopWidget />}
         {widgetId === 'kalman-1d' && <Kalman1DWidget />}
       </div>
     </section>

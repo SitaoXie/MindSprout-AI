@@ -81,6 +81,7 @@ $$H(X_1,\\dots,X_n) = \\sum_{i=1}^n H(X_i \\mid X_1,\\dots,X_{i-1}), \\qquad I(X
         '正确说明原本 $I(X;Y)=0$，在给定 $Z$ 后知道 $X$ 即可推知 $Y$，故 $I(X;Y|Z)>I(X;Y)$',
       ],
       tags: ['信息熵', '互信息', '马尔可夫链', '链式法则'],
+      widgetId: 'i-diagram',
     },
     {
       id: 'ch02-u2',
