@@ -66,7 +66,7 @@ import {
   isNearBottom,
   shouldDetachAutoScrollOnWheel,
 } from './chatScroll.ts';
-import { buildHuffmanWalkthrough, computeGaussianFusion } from './visualMath.ts';
+import { buildHuffmanWalkthrough, computeGaussianFusion, computeQubitObservables } from './visualMath.ts';
 import { CHAPTER_GUIDES } from '../data/chapterGuides.ts';
 import { getUnitGuide } from '../data/unitGuides.ts';
 import { BUILT_IN_CHAPTERS } from '../data/chapters/index.ts';
@@ -500,10 +500,10 @@ test('due reminder summary and attached review exercises link mistakes and unit 
 });
 
 test('built-in curriculum meets closed-book exam fidelity, micro-unit split, scaffold, and sandbox invariants', () => {
-  assert.equal(BUILT_IN_CHAPTERS.length, 10);
+  assert.equal(BUILT_IN_CHAPTERS.length, 11);
   assert.deepEqual(
     BUILT_IN_CHAPTERS.map((ch) => ch.code),
-    ['U01', 'U02', 'U03', 'U04', 'U05', 'U06', 'U07', 'U08', 'U09', 'U10'],
+    ['U01', 'U02', 'U03', 'U04', 'U05', 'U06', 'U07', 'U08', 'U09', 'U10', 'U11'],
   );
 
   const u01 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U01')!;
@@ -512,6 +512,7 @@ test('built-in curriculum meets closed-book exam fidelity, micro-unit split, sca
   const u07 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U07')!;
   const u09 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U09')!;
   const u10 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U10')!;
+  const u11 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U11')!;
 
   assert.equal(u02.units.length, 4, 'U02 should be split into 4 micro-units');
   assert.ok(
@@ -521,11 +522,12 @@ test('built-in curriculum meets closed-book exam fidelity, micro-unit split, sca
   assert.equal(u04.units.length, 3, 'U04 should be split into 3 micro-units');
   assert.equal(u09.units.length, 3, 'U09 should be split into 3 micro-units');
   assert.equal(u10.units.length, 3, 'U10 should be split into 3 micro-units');
+  assert.equal(u11.units.length, 3, 'U11 should be split into 3 micro-units');
 
   const totalUnits = BUILT_IN_CHAPTERS.reduce((sum, ch) => sum + ch.units.length, 0);
   const totalExercises = BUILT_IN_CHAPTERS.reduce((sum, ch) => sum + ch.exercises.length, 0);
-  assert.equal(totalUnits, 25);
-  assert.ok(totalExercises >= 46, `Expected >= 46 exercises, got ${totalExercises}`);
+  assert.equal(totalUnits, 28);
+  assert.ok(totalExercises >= 53, `Expected >= 53 exercises, got ${totalExercises}`);
 
   // No stale Ch03/Ch04/Ch06/Ch07 cross-references in U01
   const u01Text = JSON.stringify(u01);
@@ -547,6 +549,9 @@ test('built-in curriculum meets closed-book exam fidelity, micro-unit split, sca
 
   const u10Widgets = u10.units.map((u) => u.widgetId).filter(Boolean);
   assert.ok(u10Widgets.includes('kalman-1d'), 'U10 should include kalman-1d sandbox');
+
+  const u11Widgets = u11.units.map((u) => u.widgetId).filter(Boolean);
+  assert.ok(u11Widgets.includes('quantum-qubit'), 'U11 should include quantum-qubit sandbox');
 
   // Every unit has workedExample + memoryCards; every exercise references a real unit in its chapter; no original PDFs shipped
   for (const ch of BUILT_IN_CHAPTERS) {
@@ -1061,4 +1066,20 @@ test('studyFlow jargon cleaner, legacy mode migration, Huffman walkthrough, and 
   assert.ok(Math.abs(fused.muPost - 10.5) < 1e-9);
   assert.ok(Math.abs(fused.varPost - 0.75) < 1e-9);
   assert.ok(fused.varPost < 1 && fused.varPost < 3);
+
+  // U11 Quantum qubit Born probabilities & double-H interference vs mid-measurement
+  const q0Coherent = computeQubitObservables({ thetaDeg: 0, phiDeg: 0, midMeasure: false });
+  assert.ok(Math.abs(q0Coherent.p0Z - 1) < 1e-9);
+  assert.ok(Math.abs(q0Coherent.doubleHP0 - 1) < 1e-9);
+
+  const q0Measured = computeQubitObservables({ thetaDeg: 0, phiDeg: 0, midMeasure: true });
+  assert.ok(Math.abs(q0Measured.doubleHP0 - 0.5) < 1e-9);
+
+  const qPlus = computeQubitObservables({ thetaDeg: 90, phiDeg: 0, midMeasure: false });
+  assert.ok(Math.abs(qPlus.p0Z - 0.5) < 1e-9);
+  assert.ok(Math.abs(qPlus.pPlusX - 1) < 1e-9);
+
+  const qMinus = computeQubitObservables({ thetaDeg: 90, phiDeg: 180, midMeasure: false });
+  assert.ok(Math.abs(qMinus.p0Z - 0.5) < 1e-9);
+  assert.ok(Math.abs(qMinus.pMinusX - 1) < 1e-9);
 });

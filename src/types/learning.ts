@@ -13,7 +13,8 @@ export type WidgetId =
   | 'fourier-pulse'
   | 'sampling-aliasing'
   | 'kalman-loop'
-  | 'kalman-1d';
+  | 'kalman-1d'
+  | 'quantum-qubit';
 
 export type ExerciseType = 'choice' | 'multi' | 'calculation' | 'proof';
 

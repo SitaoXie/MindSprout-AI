@@ -472,4 +472,136 @@ export const UNIT_GUIDES_PART_2: Record<string, UnitPedagogicalGuide> = {
       explanation: '物理世界的过程扰动 $Q$ 让预测更不确定（加到 $P^-$ 里），传感器的测量抖动 $R$ 决定要给观测多少信任（放进 $K_k$ 的求逆分母里）。',
     },
   },
+
+  'ch11-u1': {
+    prerequisiteTip: '用一句话分清量子叠加和经典随机：经典概率永远是正数只能相加，而量子概率幅带正负/复相位，可以像水波一样“同相叠加放大、反相叠加归零”！',
+    coreFormulas: [
+      {
+        title: '光子能量与爱因斯坦光电效应',
+        formula: '$$E = h\\nu = \\frac{hc}{\\lambda}, \\qquad K_{\\max} = h\\nu - W$$',
+        oneLineRead: '单个光子有多大劲只看频率 $\\nu$（波长越短能量越高），光强只决定每秒砸过来多少个光子！',
+      },
+      {
+        title: '单量子比特纯态与玻恩（Born）定则',
+        formula: '$$|\\psi\\rangle = \\alpha|0\\rangle + \\beta|1\\rangle, \\qquad |\\alpha|^2 + |\\beta|^2 = 1$$',
+        oneLineRead: '测得 $0$ 的概率是 $|\\alpha|^2$、测得 $1$ 的概率是 $|\\beta|^2$；$n$ 个量子比特有 $2^n$ 个计算基状态，但一次测量只读出一个 $n$ 位串！',
+      },
+      {
+        title: '贝尔态与 CHSH 非局域上限',
+        formula: '$$|\\Phi^+\\rangle = \\frac{|00\\rangle + |11\\rangle}{\\sqrt{2}}, \\qquad P_{\\text{CHSH,classic}} \\le 75\\% < P_{\\text{CHSH,quantum}} \\approx 85.4\\%$$',
+        oneLineRead: '贝尔态在水平/竖直基和正负 $45^\\circ$ 基下两边结果都 $100\\%$ 一致（经典混合在 $45^\\circ$ 基只有 $50\\%$），但单边仍纯随机、不能超光速通信！',
+      },
+    ],
+    symbolGlossary: [
+      { symbol: '$\\alpha, \\beta$', plainName: '复概率幅', meaning: '可带正负号或复相位的权重系数，其模平方才是测量概率' },
+      { symbol: 'H 门', plainName: 'Hadamard 干涉门', meaning: '把 $|0\\rangle\\mapsto|+\\rangle$、$|1\\rangle\\mapsto|-\\rangle$，连用两次可把相位差转成 $100\\%/0\\%$ 概率差' },
+      { symbol: '不可克隆定理', plainName: '任意未知态禁完美复制', meaning: '无法造出通用机器实现 $|\\psi\\rangle|0\\rangle\\to|\\psi\\rangle|\\psi\\rangle$，但已知制备方法或正交基除外' },
+    ],
+    warmupExample: {
+      title: '30 秒心算：给定概率幅 $|\\psi\\rangle = \\frac{3}{5}|0\\rangle - \\frac{4}{5}|1\\rangle$，测得 1 的概率是多少？',
+      setup: '注意 $|1\\rangle$ 前面有个负号！测量概率有没有可能是负数？',
+      steps: [
+        '记住玻恩定则：测量概率 = 概率幅的模平方，负号平方后直接变成正数！',
+        '$P(0) = |3/5|^2 = 9/25 = 36\\%$，$P(1) = |-4/5|^2 = 16/25 = 64\\%$。',
+        '验算归一化：$36\\% + 64\\% = 100\\%$，完全自洽！',
+      ],
+      result: '负号在计算基直接测量时看不出来，但一旦经过 H 门干涉，就会决定路径是相长还是相消！',
+    },
+    quickCheck: {
+      question: '对 $|0\\rangle$ 连续施加两次 H 门：若中途不测量，最终测得 $0$ 的概率是 $100\\%$；如果第一次 H 门后中途按计算基测量一次再进第二次 H 门，最终测得 $0$ 的概率变成？',
+      options: [
+        { id: 'A', text: '降为 $50\\%$，因为中途测量破坏了相干性，退化为经典随机混合' },
+        { id: 'B', text: '仍然是 $100\\%$，因为我们忽略了中途测量的结果' },
+        { id: 'C', text: '变成 $0\\%$，必然测得 $1$' },
+      ],
+      correctOptionId: 'A',
+      explanation: '只要发生过测量（即使人不看结果），路径信息就已被环境记录，量子相干干涉消失，第二次 H 门后只能是 $50\\%/50\\%$！',
+    },
+  },
+
+  'ch11-u2': {
+    prerequisiteTip: '把 Grover、Shor、QAOA 全部压缩成一句共同套路：先用“相位标记”把好答案/低代价写进相位角，再用“扩散/混合门”干涉放大好答案的概率！',
+    coreFormulas: [
+      {
+        title: 'Grover 均值反射与无序搜索复杂度',
+        formula: '$$\\alpha_i\' = 2\\bar{\\alpha} - \\alpha_i, \\qquad \\text{查询复杂度 } O(\\sqrt{N})$$',
+        oneLineRead: '先把目标项概率幅取反拉低整体均值 $\\bar{\\alpha}$，再把所有柱子绕均值上下翻折，目标瞬间被弹高！',
+      },
+      {
+        title: 'Shor 大整数分解（周期转因数）',
+        formula: '$$f(x) = a^x \\bmod N \\text{ 周期 } r \\implies \\gcd\\bigl(a^{r/2} \\pm 1,\\, N\\bigr)$$',
+        oneLineRead: '量子线路专攻找模幂周期 $r$，拿到偶数周期后经典计算机算最大公约数就能拆出质因数（威胁 RSA）！',
+      },
+      {
+        title: 'QUBO 路线代价函数与 QAOA 两步门',
+        formula: '$$C(x) = L(x) + 10\\sum_{\\text{行/列}}(k-1)^2, \\qquad |x\\rangle \\xrightarrow{e^{-i\\gamma C(x)}} \\xrightarrow{R_x(2\\beta)^{\\otimes n}}$$',
+        oneLineRead: '先用罚分把合规约束揉进代价 $C(x)$，再用代价门加相位、混合门做干涉，最后经典计算机根据平均代价调 $(\\gamma,\\beta)$！',
+      },
+    ],
+    symbolGlossary: [
+      { symbol: 'CNOT', plainName: '受控非门', meaning: '控制位为 1 时翻转目标位；$H$ 门配 CNOT 即可把 $|00\\rangle$ 变成贝尔纠缠态 $|\\Phi^+\\rangle$' },
+      { symbol: 'QUBO', plainName: '二次无约束二元优化', meaning: '把里程与 $(k-1)^2$ 违规罚分展开成 0/1 变量的常数、一次项和两两乘积项' },
+      { symbol: '$H(s)=(1-s)H_0+sH_1$', plainName: '量子退火哈密顿量', meaning: '$s$ 从 0 缓变到 1 让系统趋向目标代价最低态，但当前受硬件噪声限制在大规模问题上可能劣于经典退火' },
+    ],
+    warmupExample: {
+      title: '30 秒心算：Grover 四选一为什么 1 步就 100% 命中？',
+      setup: '4 个选项初始概率幅全是 $0.5$，目标 `10` 被 Oracle 翻成 $-0.5$，此时向量是 $(0.5, 0.5, -0.5, 0.5)$。',
+      steps: [
+        '算四个数的平均值：$\\bar{\\alpha} = (0.5 + 0.5 - 0.5 + 0.5) / 4 = 0.25$。',
+        '套反射公式 $\\alpha_i\' = 2\\bar{\\alpha} - \\alpha_i = 0.5 - \\alpha_i$：',
+        '三个错误项变成 $0.5 - 0.5 = 0$，目标项变成 $0.5 - (-0.5) = 1$！平方得命中概率 $1^2 = 100\\%$！',
+      ],
+      result: '这就是干涉放大的魔力：原本 $25\\%$ 的目标，1 次翻折直接飙到 $100\\%$！',
+    },
+    quickCheck: {
+      question: '在 QAOA 中，刚对均匀叠加态施加完代价相位门 $|x\\rangle \\to e^{-i\\gamma C(x)}|x\\rangle$（尚未施加混合门 $R_x(2\\beta)$）时，各编码的测量概率如何变化？',
+      options: [
+        { id: 'A', text: '完全不变，所有编码依然等概率，因为纯相位因子的模平方恒为 1' },
+        { id: 'B', text: '最短路线的测量概率立刻升到 100%' },
+        { id: 'C', text: '所有违规路线的概率立刻降为 0' },
+      ],
+      correctOptionId: 'A',
+      explanation: '$|e^{-i\\gamma C(x)}|^2 = 1$，纯相位旋转不改概率！必须再加混合门 $R_x(2\\beta)$ 让不同编码干涉，才能把相位差变成概率差。',
+    },
+  },
+
+  'ch11-u3': {
+    prerequisiteTip: '记住两条防坑红线：① 量子密钥分发（BB84）只负责安全协商密钥，不拿单光子直接传医院影像；② 量子隐形传态必须等 2 比特经典消息，绝对不能超光速！',
+    coreFormulas: [
+      {
+        title: '光纤单光子透过率（0.2 dB/km）与全连接密钥数',
+        formula: '$$\\eta(L) = 10^{-0.02\\,L(\\text{km})}, \\qquad K_{\\text{pairs}} = \\frac{N(N-1)}{2}$$',
+        oneLineRead: '光纤每多走 $50\\text{ km}$ 衰减 $10\\text{ dB}$（到达光子数缩小为原来的 $1/10$）；$N$ 个用户两两互联需要 $N(N-1)/2$ 把独立密钥。',
+      },
+      {
+        title: '原子钟卫星导航测距误差与地磁/脑磁量级比',
+        formula: '$$\\Delta d = c\\,\\Delta t \\;(1\\text{ ns} \\approx 0.30\\text{ m}), \\qquad \\frac{B_{\\text{地磁}}}{B_{\\text{脑磁}}} = \\frac{50\\,\\mu\\text{T}}{100\\text{ fT}} = 5\\times 10^8$$',
+        oneLineRead: '原子钟差 1 纳秒导航就偏 30 厘米；脑磁信号比地磁场弱 5 亿倍，所以必须用量子磁力计 + 磁屏蔽！',
+      },
+    ],
+    symbolGlossary: [
+      { symbol: 'BB84 筛基', plainName: '只留同基记录', meaning: '水平/$+45^\\circ$ 表 0，竖直/$-45^\\circ$ 表 1；公开比对基后只保留同基位，抽查误码率揪窃听' },
+      { symbol: '可信中继 vs 纠缠交换', plainName: '近程落地 vs 未来量子网', meaning: '因不可克隆无法直接光放大，京沪干线用可信中继，未来量子互联网靠纠缠交换 + 量子存储器' },
+      { symbol: 'OPM-MEG', plainName: '可穿戴光泵脑磁图', meaning: '室温原子蒸气磁力计，无需 SQUID 低温制冷、可贴近头皮并随儿童头部自然移动' },
+    ],
+    warmupExample: {
+      title: '30 秒心算：1 万个单光子跑完 100 km 光纤还剩几个？',
+      setup: '已知标准光纤损耗 $0.2\\text{ dB/km}$，忽略探测器损耗，估算平均到达光子数。',
+      steps: [
+        '记住超好用的 50 km 规律：每 50 km 掉一个 0（透过率 $\\times 0.1$）。',
+        '50 km 剩 $10^4 \\times 10\\% = 1000$ 个；100 km 剩 $10^4 \\times 1\\% = 100$ 个；150 km 只剩 $10$ 个！',
+      ],
+      result: '光纤损耗是指数级的，所以几百公里以上的远距离量子通信必须靠卫星或中继！',
+    },
+    quickCheck: {
+      question: '相比传统超导脑磁图（SQUID），可穿戴光泵磁力计脑磁图（OPM-MEG）在儿童癫痫检查中的核心优势是？',
+      options: [
+        { id: 'A', text: '无需低温制冷、传感器可紧贴头皮，且可随儿童头部自然移动，检查耐受性大幅提升' },
+        { id: 'B', text: '完全不需要任何磁屏蔽或背景磁场补偿，可以直接在地铁里测量脑磁' },
+        { id: 'C', text: '可以直接利用量子纠缠实现超光速传输脑电波' },
+      ],
+      correctOptionId: 'A',
+      explanation: 'OPM 基于室温原子蒸气，省去了 SQUID 庞大的低温液氦系统与固定头盔限制，但面对强 5 亿倍的地磁场仍需有效磁屏蔽和背景场补偿！',
+    },
+  },
 };

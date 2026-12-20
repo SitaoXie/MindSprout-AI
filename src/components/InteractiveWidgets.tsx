@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import type { WidgetId } from '../types/learning';
 import { computeSineAliasing, simulateKalman1D } from '../utils/signalLab';
+import { computeQubitObservables } from '../utils/visualMath';
 import {
   FourierSynthWidget,
   HuffmanTreeWidget,
@@ -1204,6 +1205,185 @@ const Kalman1DWidget: React.FC = () => {
   );
 };
 
+/**
+ * 10. Single-Qubit Superposition, Measurement Basis (Z vs X) & Double-H Interference Sandbox (U11)
+ */
+const QuantumQubitWidget: React.FC = () => {
+  const [thetaDeg, setThetaDeg] = useState(0);
+  const [phiDeg, setPhiDeg] = useState(0);
+  const [midMeasure, setMidMeasure] = useState(false);
+
+  const obs = useMemo(
+    () => computeQubitObservables({ thetaDeg, phiDeg, midMeasure }),
+    [thetaDeg, phiDeg, midMeasure],
+  );
+
+  // Project Bloch vector onto clean 2D XZ cross-section SVG (center 72, 72, radius 52)
+  const cx = 72;
+  const cy = 72;
+  const r = 52;
+  const tipX = cx + r * obs.blochX;
+  const tipY = cy - r * obs.blochZ;
+
+  const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+        <div className="space-y-3">
+          {/* Quick Presets */}
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { label: '|0⟩ 北极', theta: 0, phi: 0 },
+              { label: '|+⟩ (+45°)', theta: 90, phi: 0 },
+              { label: '|−⟩ (−45°)', theta: 90, phi: 180 },
+              { label: '|1⟩ 南极', theta: 180, phi: 0 },
+            ].map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => {
+                  setThetaDeg(preset.theta);
+                  setPhiDeg(preset.phi);
+                }}
+                className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-mono text-slate-700 hover:border-sky-400 hover:text-sky-800 transition-colors cursor-pointer"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <label className="block text-xs text-slate-700">
+            <div className="flex justify-between mb-1">
+              <span>布洛赫极角 θ（决定 Z 基概率）</span>
+              <span className="font-mono font-semibold text-sky-800">{thetaDeg}°</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={180}
+              step={5}
+              value={thetaDeg}
+              onChange={(e) => setThetaDeg(Number(e.target.value))}
+              className="w-full accent-sky-700 cursor-pointer"
+            />
+          </label>
+
+          <label className="block text-xs text-slate-700">
+            <div className="flex justify-between mb-1">
+              <span>相对相位 φ（影响 X 基 / 干涉）</span>
+              <span className="font-mono font-semibold text-indigo-700">{phiDeg}°</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={360}
+              step={15}
+              value={phiDeg}
+              onChange={(e) => setPhiDeg(Number(e.target.value))}
+              className="w-full accent-indigo-600 cursor-pointer"
+            />
+          </label>
+
+          <div className="rounded-lg border border-slate-200 bg-white p-2.5 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold text-slate-900">双 H 门干涉实验开关</div>
+              <div className="text-[11px] text-slate-500">
+                {midMeasure ? '实验 B：两次 H 门中途测量（破坏相干性）' : '实验 A：保留量子相干性（H·H = I）'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMidMeasure((prev) => !prev)}
+              className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+                midMeasure
+                  ? 'bg-amber-600 text-white hover:bg-amber-700'
+                  : 'bg-sky-700 text-white hover:bg-sky-800'
+              }`}
+            >
+              {midMeasure ? '已开启中途测量' : '切换中途测量'}
+            </button>
+          </div>
+        </div>
+
+        {/* Visual Bloch Cross-Section + Born Probability Readouts */}
+        <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-3">
+          <div className="flex items-center gap-4">
+            <svg
+              viewBox="0 0 144 144"
+              className="w-28 h-28 shrink-0"
+              role="img"
+              aria-label="布洛赫球 XZ 截面状态矢量"
+            >
+              <circle cx={cx} cy={cy} r={r} fill="none" stroke="#CBD5E1" strokeWidth="1.5" />
+              <ellipse cx={cx} cy={cy} rx={r} ry={14} fill="none" stroke="#E2E8F0" strokeDasharray="3 3" />
+              <line x1={cx} y1={14} x2={cx} y2={130} stroke="#94A3B8" strokeWidth="1" />
+              <line x1={14} y1={cy} x2={130} y2={cy} stroke="#94A3B8" strokeWidth="1" />
+              <text x={cx} y={11} textAnchor="middle" className="fill-slate-600 text-[10px] font-mono">|0⟩</text>
+              <text x={cx} y={141} textAnchor="middle" className="fill-slate-600 text-[10px] font-mono">|1⟩</text>
+              <text x={135} y={cy + 3} textAnchor="middle" className="fill-indigo-600 text-[9px] font-mono">|+⟩</text>
+              <text x={9} y={cy + 3} textAnchor="middle" className="fill-indigo-600 text-[9px] font-mono">|−⟩</text>
+              <line x1={cx} y1={cy} x2={tipX} y2={tipY} stroke="#0369A1" strokeWidth="2.5" strokeLinecap="round" />
+              <circle cx={tipX} cy={tipY} r={4.5} fill="#0284C7" />
+            </svg>
+
+            <div className="flex-1 space-y-2 text-xs">
+              <div>
+                <div className="flex justify-between text-[11px] text-slate-600 mb-0.5">
+                  <span>Z 基（水平 / 竖直）</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    0: {pct(obs.p0Z)} · 1: {pct(obs.p1Z)}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-slate-100 overflow-hidden flex">
+                  <div className="bg-sky-600 h-full transition-all" style={{ width: pct(obs.p0Z) }} />
+                  <div className="bg-slate-300 h-full transition-all" style={{ width: pct(obs.p1Z) }} />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[11px] text-slate-600 mb-0.5">
+                  <span>X 基（+45° / −45°）</span>
+                  <span className="font-mono font-semibold text-indigo-800">
+                    +: {pct(obs.pPlusX)} · −: {pct(obs.pMinusX)}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-slate-100 overflow-hidden flex">
+                  <div className="bg-indigo-600 h-full transition-all" style={{ width: pct(obs.pPlusX) }} />
+                  <div className="bg-rose-400 h-full transition-all" style={{ width: pct(obs.pMinusX) }} />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[11px] text-slate-600 mb-0.5">
+                  <span>双 H 门后测得 |0⟩</span>
+                  <span className={`font-mono font-bold ${midMeasure ? 'text-amber-700' : 'text-emerald-700'}`}>
+                    P(0) = {pct(obs.doubleHP0)}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-slate-100 overflow-hidden flex">
+                  <div
+                    className={`${midMeasure ? 'bg-amber-500' : 'bg-emerald-600'} h-full transition-all`}
+                    style={{ width: pct(obs.doubleHP0) }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-slate-600 leading-relaxed border-t border-slate-100 pt-2">
+            {thetaDeg === 90
+              ? `当前处于赤道叠加态：Z 基下永远五五开，但调节相对相位 φ（${phiDeg}°）会直接反转 X 基（±45°）的探测概率！`
+              : midMeasure
+                ? '中途测量已记录路径并破坏相干性，无论初态是什么，经第二次 H 门后都退化为 50% / 50% 经典随机分布。'
+                : '未中途测量时量子相干性完整保留（H² = I），初态 |0⟩ 经两次 H 门相长干涉后精确以 100% 回到 |0⟩。'}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 interface InteractiveWidgetHostProps {
   widgetId: WidgetId;
 }
@@ -1261,6 +1441,10 @@ const WIDGET_META: Record<WidgetId, { title: string; subtitle: string }> = {
     title: '交互沙盒 · 一维卡尔曼滤波预测–校正与增益权衡实验室',
     subtitle: '调节过程噪声方差 Q 与观测噪声方差 R，实时观察稳态增益 K_∞ 与均方误差降噪效果',
   },
+  'quantum-qubit': {
+    title: '交互沙盒 · 单量子比特布洛赫球、测量基（Z/X）与双 H 门干涉实验',
+    subtitle: '拖动极角 θ 与相对相位 φ，切换“中途测量”亲眼验证量子相干叠加与经典随机性的本质区别',
+  },
 };
 
 export const InteractiveWidgetHost: React.FC<InteractiveWidgetHostProps> = ({ widgetId }) => {
@@ -1298,6 +1482,7 @@ export const InteractiveWidgetHost: React.FC<InteractiveWidgetHostProps> = ({ wi
         {widgetId === 'sampling-aliasing' && <SamplingAliasingWidget />}
         {widgetId === 'kalman-loop' && <KalmanLoopWidget />}
         {widgetId === 'kalman-1d' && <Kalman1DWidget />}
+        {widgetId === 'quantum-qubit' && <QuantumQubitWidget />}
       </div>
     </section>
   );

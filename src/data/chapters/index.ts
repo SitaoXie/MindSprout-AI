@@ -9,6 +9,7 @@ import { ch07 } from './ch07';
 import { ch08 } from './ch08';
 import { ch09 } from './ch09';
 import { ch10 } from './ch10';
+import { ch11 } from './ch11';
 
 /**
  * Pedagogically optimized Curriculum Learning sequence (not bound to raw lecture order):
@@ -22,6 +23,7 @@ import { ch10 } from './ch10';
  * U08: 数字信号处理之一：傅里叶分析与频谱 (Lect.08 — signal carrier & frequency domain)
  * U09: 数字信号处理之二：离散信号、抽样定理与 FFT (Lect.09 — discretization, Nyquist aliasing, DFT/FFT)
  * U10: 卡尔曼滤波：正交投影与贝叶斯最优估计 (Lect.10 — state-space recursive MMSE filtering)
+ * U11: 量子信息学导论 (Lect.11 — qubits, superposition/interference, entanglement, Grover/Shor/QAOA, BB84 & quantum sensing)
  */
 export const BUILT_IN_CHAPTERS: Chapter[] = [
   {
@@ -103,5 +105,13 @@ export const BUILT_IN_CHAPTERS: Chapter[] = [
     moduleId: 'signals-filtering',
     moduleTitle: '阶段四 · 信号频谱、抽样与最优滤波',
     prerequisites: ['ch07', 'ch09'],
+  },
+  {
+    ...ch11,
+    order: 11,
+    code: 'U11',
+    moduleId: 'quantum-frontier',
+    moduleTitle: '阶段五 · 量子信息与前沿融合',
+    prerequisites: ['ch01', 'ch08'],
   },
 ];

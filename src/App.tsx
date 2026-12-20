@@ -4,6 +4,7 @@ import {
   Bell,
   BookOpen,
   CalendarClock,
+  ClipboardCheck,
   FolderPlus,
   Moon,
   Palette,
@@ -58,10 +59,11 @@ import { ChapterWorkspace } from './components/ChapterWorkspace';
 import { ReviewCenter } from './components/ReviewCenter';
 import { MistakeTrainer } from './components/MistakeTrainer';
 import { UnitExtensionView } from './components/UnitExtensionView';
+import { SemiOpenExamStudio } from './components/SemiOpenExamStudio';
 import { AIBubbleSidebar, type ActiveAIContext } from './components/AIBubbleSidebar';
 import { AIConfigModal } from './components/AIConfigModal';
 
-type AppView = 'learn' | 'review' | 'mistakes' | 'extend';
+type AppView = 'learn' | 'exams' | 'review' | 'mistakes' | 'extend';
 
 const THEME_OPTIONS: {
   id: AppThemeId;
@@ -426,6 +428,7 @@ export default function App() {
     count?: number;
   }[] = [
     { id: 'learn', label: '课程速通', icon: BookOpen },
+    { id: 'exams', label: '半开卷刷卷', icon: ClipboardCheck },
     { id: 'review', label: '遗忘曲线复习', icon: CalendarClock, count: dueCount },
     { id: 'mistakes', label: '错题特训', icon: AlertTriangle, count: activeMistakeCount },
     { id: 'extend', label: '扩展单元', icon: FolderPlus },
@@ -578,12 +581,21 @@ export default function App() {
         {layout.useCompactNavRow && (
           <nav
             aria-label="紧凑主导航"
-            className="grid grid-cols-4 border-t border-slate-100 bg-white px-2 py-1.5 gap-1"
+            className="grid grid-cols-5 border-t border-slate-100 bg-white px-2 py-1.5 gap-1"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = view === item.id;
-              const shortLabel = item.id === 'review' ? '遗忘复习' : item.label;
+              const shortLabel =
+                item.id === 'learn'
+                  ? '课程'
+                  : item.id === 'exams'
+                    ? '刷卷'
+                    : item.id === 'review'
+                      ? '复习'
+                      : item.id === 'mistakes'
+                        ? '错题'
+                        : '扩展';
               return (
                 <button
                   key={item.id}
@@ -676,6 +688,13 @@ export default function App() {
             isTocDockedOpen={layout.isTocDockedOpen}
             shouldAutoCollapseToc={layout.shouldAutoCollapseToc}
             onToggleTocDocked={handleToggleTocDocked}
+          />
+        )}
+
+        {view === 'exams' && (
+          <SemiOpenExamStudio
+            chapters={chapters}
+            onAskAI={handleAskAI}
           />
         )}
 

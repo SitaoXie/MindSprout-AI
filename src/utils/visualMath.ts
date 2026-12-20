@@ -143,3 +143,59 @@ export function computeGaussianFusion(params: {
   const varPost = (1 - kalmanGain) * safePriorVar;
   return { kalmanGain, muPost, varPost, innovation };
 }
+
+/**
+ * Pure single-qubit state, Born probabilities (Z-basis & X-basis), and
+ * double-Hadamard interference vs mid-circuit measurement observables for U11.
+ */
+export function computeQubitObservables(params: {
+  thetaDeg: number; // Polar angle on Bloch sphere [0, 180]
+  phiDeg: number; // Relative phase [0, 360]
+  midMeasure: boolean; // Whether a Z-basis measurement occurs between H gates
+}): {
+  p0Z: number;
+  p1Z: number;
+  pPlusX: number;
+  pMinusX: number;
+  doubleHP0: number;
+  doubleHP1: number;
+  blochX: number;
+  blochY: number;
+  blochZ: number;
+} {
+  const theta = (Math.max(0, Math.min(180, params.thetaDeg)) * Math.PI) / 180;
+  const phi = (params.phiDeg * Math.PI) / 180;
+  const half = theta / 2;
+
+  const p0Z = Math.cos(half) ** 2;
+  const p1Z = Math.sin(half) ** 2;
+
+  // Bloch vector components
+  const blochX = Math.sin(theta) * Math.cos(phi);
+  const blochY = Math.sin(theta) * Math.sin(phi);
+  const blochZ = Math.cos(theta);
+
+  // X-basis (+45° / -45°) measurement probabilities: (1 ± <X>) / 2
+  const pPlusX = Math.max(0, Math.min(1, 0.5 * (1 + blochX)));
+  const pMinusX = Math.max(0, Math.min(1, 1 - pPlusX));
+
+  // Starting from |psi>, apply H -> [optional Z-measure] -> H -> Z-measure.
+  // Without mid-measurement: H^2 = I, so final state is |psi> with P(0)=p0Z.
+  // With mid-measurement in Z-basis: first H maps <X> to Z-eigenvalue;
+  // collapsing in Z destroys phase coherence, so second H yields 50/50 regardless!
+  const doubleHP0 = params.midMeasure ? 0.5 : p0Z;
+  const doubleHP1 = 1 - doubleHP0;
+
+  return {
+    p0Z,
+    p1Z,
+    pPlusX,
+    pMinusX,
+    doubleHP0,
+    doubleHP1,
+    blochX,
+    blochY,
+    blochZ,
+  };
+}
+

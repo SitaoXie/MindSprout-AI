@@ -213,7 +213,7 @@ export const CHAPTER_GUIDES: Record<string, ChapterBridgeGuide> = {
     ],
   },
   ch10: {
-    fromPrevious: '最后一章收官！前面 U08–U09 靠频域切噪声，但如果目标一直在动、传感器又一直在抖（如自动驾驶/导弹追踪），怎么实时猜出最准位置？',
+    fromPrevious: '信号与滤波阶段收官！前面 U08–U09 靠频域切噪声，但如果目标一直在动、传感器又一直在抖（如自动驾驶/导弹追踪），怎么实时猜出最准位置？',
     chapterMission: '透彻理解卡尔曼滤波的“预测 → 观测 → 按噪声权重融合校正”循环，记住 5 行标准递推方程与卡尔曼增益 K 的物理含义。',
     examPayoff: '闭卷常考卡尔曼 5 步方程默写/填步、稳态增益 K 怎么随 Q/R 变化，以及正交投影/贝叶斯两种视角。',
     videos: [
@@ -232,6 +232,29 @@ export const CHAPTER_GUIDES: Record<string, ChapterBridgeGuide> = {
         durationHint: '约 18 分钟（前 3 集）',
         focus: '用小车定位和高斯钟形融合动画直观展示预测与更新',
         url: 'https://www.youtube.com/results?search_query=MATLAB+Understanding+Kalman+Filters',
+      },
+    ],
+  },
+  ch11: {
+    fromPrevious: '全课跃迁至前沿终章！前面 U01–U10 研究经典比特与连续经典信号；当信息的物理载体缩小到单光子、原子自旋和超导电路时，量子叠加、干涉与纠缠将彻底改写计算、通信与测量的规则。',
+    chapterMission: '打通“物理基础（光子/量子比特/干涉/纠缠/不可克隆）→ 量子计算（Grover/Shor/QUBO/QAOA）→ 量子通信与精密测量（BB84/隐形传态/光纤损耗/OPM-MEG）”三大技术版图。',
+    examPayoff: '稳拿双 H 门干涉、Grover 反射、Shor 周期、QUBO 罚分、BB84 筛基与光纤衰减速算题，并搞定 QAOA 与可穿戴量子脑磁图两道论述大题。',
+    videos: [
+      {
+        title: '量子计算与 Grover 搜索最直观可视化讲解',
+        creator: '3Blue1Brown（官方中文字幕）',
+        platform: 'B站',
+        durationHint: '约 24 分钟',
+        focus: '用几何反射彻底看懂为什么量子干涉能在 O(√N) 步里找出目标，顺带秒懂布洛赫球与相位',
+        url: 'https://search.bilibili.com/all?keyword=3Blue1Brown+%E9%87%8F%E5%AD%90%E8%AE%A1%E7%AE%97+Grover',
+      },
+      {
+        title: 'How Quantum Computers Break The Internet (Shor Algorithm & Qubits)',
+        creator: 'Veritasium / 3Blue1Brown',
+        platform: 'YouTube',
+        durationHint: '19 min',
+        focus: '零基础串起量子比特、叠加干涉、Shor 周期分解与 BB84 量子密钥分发',
+        url: 'https://www.youtube.com/results?search_query=Veritasium+quantum+computers+Shor+algorithm+BB84',
       },
     ],
   },
