@@ -12,6 +12,10 @@ import {
   gradeExamQuestion,
   parseNumericInput,
 } from './examEngine';
+import {
+  buildExamQuestionAskAIPrompt,
+  buildExerciseAskAIPrompt,
+} from './aiPrompts';
 import type { ExamUserAnswer } from '../types/exam';
 
 test('deliverable count: exactly 22 chapter papers (A & B per chapter U01-U11) + 1 comprehensive grand paper = 23 papers', () => {
@@ -212,4 +216,50 @@ test('buildPaperFormulaSheet builds non-empty formula groups for every paper and
 
   const grandGroups = buildPaperFormulaSheet(COMPREHENSIVE_GRAND_PAPER, BUILT_IN_CHAPTERS);
   assert.equal(grandGroups.length, 11);
+});
+
+test('AI prompt builders always include all choice options for objective exercises and exam questions', () => {
+  const u11 = BUILT_IN_CHAPTERS.find((c) => c.code === 'U11')!;
+  const choiceEx = u11.exercises.find((e) => e.type === 'choice')!;
+  const proofEx = u11.exercises.find((e) => e.type === 'proof')!;
+
+  const choicePrompt = buildExerciseAskAIPrompt(choiceEx, ['A'], true);
+  assert.ok(choicePrompt.includes('选项：'), 'Exercise choice prompt must include options header');
+  for (const opt of choiceEx.options ?? []) {
+    assert.ok(
+      choicePrompt.includes(`${opt.id}. ${opt.text}`),
+      `Exercise prompt missing option ${opt.id}`,
+    );
+  }
+  assert.ok(choicePrompt.includes('我刚才提交的选择：A'));
+
+  const proofPrompt = buildExerciseAskAIPrompt(proofEx);
+  assert.equal(proofPrompt.includes('选项：'), false, 'Non-objective exercise should not include options block');
+
+  const u11PaperA = ALL_EXAM_PAPERS.find((p) => p.id === 'exam-u11-a')!;
+  const examChoiceQ = u11PaperA.questions.find((q) => q.type === 'choice')!;
+  const examNumericQ = u11PaperA.questions.find((q) => q.type === 'numeric')!;
+
+  const examChoicePrompt = buildExamQuestionAskAIPrompt({
+    paperTitle: u11PaperA.title,
+    questionIndex: 4,
+    question: examChoiceQ,
+    userAnswer: { selectedOptionIds: ['A'] },
+  });
+  assert.ok(examChoicePrompt.includes('选项：'), 'Exam choice prompt must include options header');
+  for (const opt of examChoiceQ.options ?? []) {
+    assert.ok(
+      examChoicePrompt.includes(`${opt.id}. ${opt.text}`),
+      `Exam prompt missing option ${opt.id}`,
+    );
+  }
+  assert.ok(examChoicePrompt.includes('我的作答：A'));
+
+  const examNumericPrompt = buildExamQuestionAskAIPrompt({
+    paperTitle: u11PaperA.title,
+    questionIndex: 1,
+    question: examNumericQ,
+    userAnswer: { numericInput: '0.76' },
+  });
+  assert.equal(examNumericPrompt.includes('选项：'), false, 'Numeric exam question should not include options block');
 });

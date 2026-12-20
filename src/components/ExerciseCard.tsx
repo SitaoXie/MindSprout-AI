@@ -20,6 +20,7 @@ import type {
 } from '../types/learning';
 import { gradeObjectiveExercise, MISTAKE_GRADUATION_STREAK } from '../utils/mistakes';
 import { gradeAnswerWithAI, isAIConfigReady } from '../utils/aiClient';
+import { buildExerciseAskAIPrompt } from '../utils/aiPrompts';
 import { MarkdownMath } from './MarkdownMath';
 import { MathInputEditor } from './MathInputEditor';
 
@@ -201,7 +202,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
             type="button"
             onClick={() =>
               onAskAI(
-                `请帮我拆解这道题的解题思路与最容易踩的坑（不要直接跳过推导）：\n\n【${exercise.title}】\n${exercise.prompt}`,
+                buildExerciseAskAIPrompt(exercise, selectedIds, Boolean(localFeedback)),
                 `题目 · ${exercise.title}`,
               )
             }

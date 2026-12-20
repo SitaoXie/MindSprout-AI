@@ -27,6 +27,7 @@ import {
   CHAPTER_EXAM_PAPERS,
   COMPREHENSIVE_GRAND_PAPER,
 } from '../data/exams';
+import { buildExamQuestionAskAIPrompt } from '../utils/aiPrompts';
 import {
   buildPaperFormulaSheet,
   gradeExamPaper,
@@ -831,12 +832,13 @@ export const SemiOpenExamStudio: React.FC<SemiOpenExamStudioProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          const userStr =
-                            q.type === 'numeric'
-                              ? userAns?.numericInput || '未填写'
-                              : (userAns?.selectedOptionIds ?? []).join('、') || '未选择';
                           onAskAI(
-                            `我在半开卷刷《${activePaper.title}》第 ${globalIndex} 题时想彻底搞懂：\n\n题目：${q.prompt}\n我的作答：${userStr}\n标准答案：${q.displayAnswer}\n对应公式：${q.formulaRef}\n\n请用大白话+直观例子拆解这道题的公式来源和最容易踩的坑，帮我记住！`,
+                            buildExamQuestionAskAIPrompt({
+                              paperTitle: activePaper.title,
+                              questionIndex: globalIndex,
+                              question: q,
+                              userAnswer: userAns,
+                            }),
                             `${activePaper.chapterCode} 刷卷第 ${globalIndex} 题`
                           );
                         }}
