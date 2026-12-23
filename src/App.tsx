@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Bell,
   BookOpen,
+  Bot,
   CalendarClock,
   ClipboardCheck,
   FolderPlus,
@@ -11,6 +12,7 @@ import {
   ScrollText,
   Settings2,
   Shield,
+  Sigma,
   Sun,
 } from 'lucide-react';
 import type {
@@ -60,10 +62,12 @@ import { ReviewCenter } from './components/ReviewCenter';
 import { MistakeTrainer } from './components/MistakeTrainer';
 import { UnitExtensionView } from './components/UnitExtensionView';
 import { SemiOpenExamStudio } from './components/SemiOpenExamStudio';
+import { FormulaMemoryStudio } from './components/FormulaMemoryStudio';
+import { AgentTutorStudio } from './components/AgentTutorStudio';
 import { AIBubbleSidebar, type ActiveAIContext } from './components/AIBubbleSidebar';
 import { AIConfigModal } from './components/AIConfigModal';
 
-type AppView = 'learn' | 'exams' | 'review' | 'mistakes' | 'extend';
+type AppView = 'learn' | 'formulas' | 'agent' | 'exams' | 'review' | 'mistakes' | 'extend';
 
 const THEME_OPTIONS: {
   id: AppThemeId;
@@ -137,6 +141,10 @@ export default function App() {
   const [pendingAIPrompt, setPendingAIPrompt] = useState<{
     prompt: string;
     contextLabel?: string;
+    nonce: number;
+  } | null>(null);
+  const [pendingAgentMission, setPendingAgentMission] = useState<{
+    prompt: string;
     nonce: number;
   } | null>(null);
 
@@ -396,6 +404,11 @@ export default function App() {
     setPendingAIPrompt({ prompt, contextLabel, nonce: Date.now() });
   };
 
+  const handleSendToAgentTutor = (missionPrompt: string) => {
+    setPendingAgentMission({ prompt: missionPrompt, nonce: Date.now() });
+    setView('agent');
+  };
+
   const handleChangeThinkingEffort = (thinkingEffort: ThinkingEffort) => {
     setAiConfig((prev) => ({ ...prev, thinkingEffort }));
   };
@@ -428,7 +441,9 @@ export default function App() {
     count?: number;
   }[] = [
     { id: 'learn', label: '课程速通', icon: BookOpen },
-    { id: 'exams', label: '半开卷刷卷', icon: ClipboardCheck },
+    { id: 'formulas', label: '公式串记', icon: Sigma },
+    { id: 'agent', label: 'AI 导师', icon: Bot },
+    { id: 'exams', label: '刷卷与题库', icon: ClipboardCheck },
     { id: 'review', label: '遗忘曲线复习', icon: CalendarClock, count: dueCount },
     { id: 'mistakes', label: '错题特训', icon: AlertTriangle, count: activeMistakeCount },
     { id: 'extend', label: '扩展单元', icon: FolderPlus },
@@ -469,7 +484,21 @@ export default function App() {
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const active = view === item.id;
-                const labelText = layout.isCompactHeader && item.id === 'review' ? '遗忘复习' : item.label;
+                const labelText = layout.isCompactHeader
+                  ? item.id === 'review'
+                    ? '复习'
+                    : item.id === 'exams'
+                      ? '题库'
+                      : item.id === 'formulas'
+                        ? '公式'
+                        : item.id === 'agent'
+                          ? '导师'
+                          : item.id === 'learn'
+                            ? '课程'
+                            : item.id === 'mistakes'
+                              ? '错题'
+                              : '扩展'
+                  : item.label;
                 return (
                   <button
                     key={item.id}
@@ -581,7 +610,7 @@ export default function App() {
         {layout.useCompactNavRow && (
           <nav
             aria-label="紧凑主导航"
-            className="grid grid-cols-5 border-t border-slate-100 bg-white px-2 py-1.5 gap-1"
+            className="grid grid-cols-7 border-t border-slate-100 bg-white px-1.5 py-1.5 gap-0.5"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -589,25 +618,29 @@ export default function App() {
               const shortLabel =
                 item.id === 'learn'
                   ? '课程'
-                  : item.id === 'exams'
-                    ? '刷卷'
-                    : item.id === 'review'
-                      ? '复习'
-                      : item.id === 'mistakes'
-                        ? '错题'
-                        : '扩展';
+                  : item.id === 'formulas'
+                    ? '公式'
+                    : item.id === 'agent'
+                      ? '导师'
+                      : item.id === 'exams'
+                        ? '题库'
+                        : item.id === 'review'
+                          ? '复习'
+                          : item.id === 'mistakes'
+                            ? '错题'
+                            : '扩展';
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => setView(item.id)}
-                  className={`flex items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  className={`flex items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
                     active
                       ? 'bg-slate-900 text-white'
                       : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950'
                   }`}
                 >
-                  <Icon className="h-3 w-3 shrink-0" />
+                  <Icon className="h-3 w-3 shrink-0 hidden min-[420px]:inline" />
                   <span className="truncate">{shortLabel}</span>
                   {item.count !== undefined && item.count > 0 && (
                     <span
@@ -691,10 +724,49 @@ export default function App() {
           />
         )}
 
+        {view === 'formulas' && (
+          <FormulaMemoryStudio
+            chapters={chapters}
+            onAskAI={handleAskAI}
+            onJumpToUnit={(chapterId, unitId) => {
+              const ch = chapters.find((c) => c.id === chapterId);
+              if (ch) {
+                const targetUnit = ch.units.find((u) => u.id === unitId) ?? ch.units[0];
+                if (targetUnit) {
+                  handleSelectUnit(ch.id, targetUnit.id);
+                  setView('learn');
+                }
+              }
+            }}
+          />
+        )}
+
+        {view === 'agent' && (
+          <AgentTutorStudio
+            chapters={chapters}
+            learningState={learningState}
+            aiConfig={aiConfig}
+            nowMs={nowMs}
+            pendingMission={pendingAgentMission}
+            onOpenAIConfig={() => setAiConfigOpen(true)}
+            onJumpToUnit={(chapterId, unitId) => {
+              const ch = chapters.find((c) => c.id === chapterId);
+              if (ch) {
+                const targetUnit = ch.units.find((u) => u.id === unitId) ?? ch.units[0];
+                if (targetUnit) {
+                  handleSelectUnit(ch.id, targetUnit.id);
+                  setView('learn');
+                }
+              }
+            }}
+          />
+        )}
+
         {view === 'exams' && (
           <SemiOpenExamStudio
             chapters={chapters}
             onAskAI={handleAskAI}
+            onSendToAgentTutor={handleSendToAgentTutor}
           />
         )}
 
@@ -750,33 +822,35 @@ export default function App() {
       </div>
 
       {/* Paper-Workbench Floating AI Bubble + Collapsible & Resizable Split Sidebar */}
-      <AIBubbleSidebar
-        open={aiSidebarOpen}
-        onToggle={setAiSidebarOpen}
-        aiConfig={aiConfig}
-        onChangeThinkingEffort={handleChangeThinkingEffort}
-        onOpenConfig={() => setAiConfigOpen(true)}
-        activeContext={activeContext}
-        chapters={chapters}
-        onJumpToUnit={(chapterId, unitId) => {
-          const ch = chapters.find((c) => c.id === chapterId);
-          if (ch) {
-            const targetUnit = ch.units.find((u) => u.id === unitId) ?? ch.units[0];
-            if (targetUnit) {
-              handleSelectUnit(ch.id, targetUnit.id);
-              setView('learn');
+      {(view !== 'agent' || aiSidebarOpen) && (
+        <AIBubbleSidebar
+          open={aiSidebarOpen}
+          onToggle={setAiSidebarOpen}
+          aiConfig={aiConfig}
+          onChangeThinkingEffort={handleChangeThinkingEffort}
+          onOpenConfig={() => setAiConfigOpen(true)}
+          activeContext={activeContext}
+          chapters={chapters}
+          onJumpToUnit={(chapterId, unitId) => {
+            const ch = chapters.find((c) => c.id === chapterId);
+            if (ch) {
+              const targetUnit = ch.units.find((u) => u.id === unitId) ?? ch.units[0];
+              if (targetUnit) {
+                handleSelectUnit(ch.id, targetUnit.id);
+                setView('learn');
+              }
             }
-          }
-        }}
-        pendingPrompt={pendingAIPrompt}
-        width={clampAISidebarWidth(layoutPrefs.aiSidebarWidth, viewportWidth)}
-        viewportWidth={viewportWidth}
-        isDesktopSplit={layout.isDesktopSplit}
-        isResizing={aiResizing}
-        onResizeWidth={handleResizeAISidebar}
-        onResetWidth={handleResetAISidebarWidth}
-        onResizingChange={setAiResizing}
-      />
+          }}
+          pendingPrompt={pendingAIPrompt}
+          width={clampAISidebarWidth(layoutPrefs.aiSidebarWidth, viewportWidth)}
+          viewportWidth={viewportWidth}
+          isDesktopSplit={layout.isDesktopSplit}
+          isResizing={aiResizing}
+          onResizeWidth={handleResizeAISidebar}
+          onResetWidth={handleResetAISidebarWidth}
+          onResizingChange={setAiResizing}
+        />
+      )}
 
       {/* Local-First Client-Side AI API Configuration Modal */}
       <AIConfigModal

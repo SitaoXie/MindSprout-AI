@@ -10,11 +10,13 @@ import type {
   ThinkingEffort,
 } from '../types/learning';
 import { parseDataUrl } from './imageInput';
+import { formatAttachmentsForPrompt, type FileAttachment } from './fileAttachments';
 
 export interface ChatMessageInput {
   role: 'system' | 'user' | 'assistant';
   content: string;
   images?: ImageAttachment[];
+  attachments?: FileAttachment[];
 }
 
 export interface ProviderPresetMeta {
@@ -793,20 +795,34 @@ export function buildOpenAIRequestBody(
   const stream = options?.stream ?? true;
 
   const formattedMessages = messages.map((msg) => {
-    if (msg.images && msg.images.length > 0) {
+    const textAttachments = (msg.attachments ?? []).filter((a) => a.kind === 'text');
+    const pdfAttachments = (msg.attachments ?? []).filter((a) => a.kind === 'pdf' && Boolean(a.dataUrl));
+    const textAttachmentBlock = formatAttachmentsForPrompt(textAttachments);
+    const combinedText = [msg.content.trim(), textAttachmentBlock].filter(Boolean).join('\n\n');
+
+    if ((msg.images && msg.images.length > 0) || pdfAttachments.length > 0) {
       const parts: Record<string, unknown>[] = [];
-      if (msg.content.trim()) {
-        parts.push({ type: 'text', text: msg.content });
+      if (combinedText) {
+        parts.push({ type: 'text', text: combinedText });
       }
-      for (const img of msg.images) {
+      for (const img of msg.images ?? []) {
         parts.push({
           type: 'image_url',
           image_url: { url: img.dataUrl },
         });
       }
+      for (const pdf of pdfAttachments) {
+        parts.push({
+          type: 'file',
+          file: {
+            filename: pdf.name,
+            file_data: pdf.dataUrl,
+          },
+        });
+      }
       return { role: msg.role, content: parts };
     }
-    return { role: msg.role, content: msg.content };
+    return { role: msg.role, content: combinedText || msg.content };
   });
 
   const body: Record<string, unknown> = {
@@ -831,7 +847,7 @@ export function buildOpenAIRequestBody(
 }
 
 /**
- * Pure Gemini REST payload builder wiring thinkingEffort and multimodal inlineData image parts.
+ * Pure Gemini REST payload builder wiring thinkingEffort and multimodal inlineData image/PDF parts.
  */
 export function buildGeminiRequestBody(
   config: AIConfig,
@@ -842,8 +858,13 @@ export function buildGeminiRequestBody(
     .filter((m) => m.role !== 'system')
     .map((m) => {
       const parts: Record<string, unknown>[] = [];
-      if (m.content.trim()) {
-        parts.push({ text: m.content });
+      const textAttachments = (m.attachments ?? []).filter((a) => a.kind === 'text');
+      const pdfAttachments = (m.attachments ?? []).filter((a) => a.kind === 'pdf' && Boolean(a.dataUrl));
+      const textAttachmentBlock = formatAttachmentsForPrompt(textAttachments);
+      const combinedText = [m.content.trim(), textAttachmentBlock].filter(Boolean).join('\n\n');
+
+      if (combinedText) {
+        parts.push({ text: combinedText });
       }
       if (m.images && m.images.length > 0) {
         for (const img of m.images) {
@@ -856,6 +877,17 @@ export function buildGeminiRequestBody(
               },
             });
           }
+        }
+      }
+      for (const pdf of pdfAttachments) {
+        const parsed = parseDataUrl(pdf.dataUrl!);
+        if (parsed) {
+          parts.push({
+            inlineData: {
+              mimeType: parsed.mimeType,
+              data: parsed.base64,
+            },
+          });
         }
       }
       if (parts.length === 0) {

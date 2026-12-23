@@ -37,10 +37,13 @@ import {
 } from '../utils/examEngine';
 import { FormulaSideSheet } from './FormulaSideSheet';
 import { MarkdownMath } from './MarkdownMath';
+import { TeacherQuestionBankStudio } from './TeacherQuestionBankStudio';
+import { TEACHER_QUESTIONS } from '../utils/teacherBank';
 
 interface SemiOpenExamStudioProps {
   chapters: Chapter[];
   onAskAI: (prompt: string, contextLabel: string) => void;
+  onSendToAgentTutor?: (missionPrompt: string) => void;
 }
 
 const QUESTION_TYPE_LABEL: Record<ExamQuestion['type'], string> = {
@@ -52,7 +55,9 @@ const QUESTION_TYPE_LABEL: Record<ExamQuestion['type'], string> = {
 export const SemiOpenExamStudio: React.FC<SemiOpenExamStudioProps> = ({
   chapters,
   onAskAI,
+  onSendToAgentTutor,
 }) => {
+  const [hubTab, setHubTab] = useState<'papers' | 'teacher-bank'>('papers');
   const [records, setRecords] = useState<Record<string, ExamPaperRecord>>(() =>
     loadExamRecords()
   );
@@ -265,12 +270,55 @@ export const SemiOpenExamStudio: React.FC<SemiOpenExamStudioProps> = ({
     }
   };
 
-  // ==================== HUB VIEW: 21 PAPERS PICKER ====================
+  // ==================== HUB VIEW: PAPERS + 1044 TEACHER QUESTION BANK ====================
   if (!activePaper) {
     const grandRecord = records[COMPREHENSIVE_GRAND_PAPER.id];
 
     return (
       <main className="mx-auto max-w-[1380px] px-4 sm:px-6 py-6 space-y-6">
+        {/* Top 2-Mode Switcher: Semi-Open Papers vs 1,044 Teacher Exercise Bank */}
+        <div
+          role="tablist"
+          aria-label="刷卷与题库模式切换"
+          className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-100/80 p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={hubTab === 'papers'}
+            onClick={() => setHubTab('papers')}
+            className={`inline-flex items-center gap-2 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+              hubTab === 'papers'
+                ? 'bg-white text-slate-950 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <ClipboardCheck className="h-3.5 w-3.5 text-sky-700" />
+            <span>半开卷试卷（{ALL_EXAM_PAPERS.length} 套）</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={hubTab === 'teacher-bank'}
+            onClick={() => setHubTab('teacher-bank')}
+            className={`inline-flex items-center gap-2 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+              hubTab === 'teacher-bank'
+                ? 'bg-white text-slate-950 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5 text-sky-700" />
+            <span>老师练习题库（{TEACHER_QUESTIONS.length} 题精校版）</span>
+          </button>
+        </div>
+
+        {hubTab === 'teacher-bank' ? (
+          <TeacherQuestionBankStudio
+            onAskAI={onAskAI}
+            onSendToAgentTutor={onSendToAgentTutor}
+          />
+        ) : (
+          <>
         {/* Compact Page Header */}
         <section className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5">
           <div className="space-y-1.5">
@@ -440,6 +488,8 @@ export const SemiOpenExamStudio: React.FC<SemiOpenExamStudioProps> = ({
             </section>
           ))}
         </div>
+          </>
+        )}
       </main>
     );
   }

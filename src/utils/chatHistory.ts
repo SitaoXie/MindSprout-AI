@@ -97,9 +97,15 @@ export function updateSessionMessages(
   const base = existing ?? createChatSession(fallbackMeta, { id: sessionId, now });
   const nextMessages = updater(base.messages);
 
+  const prevFirstUser = base.messages.find((m) => m.role === 'user');
   const firstUser = nextMessages.find((m) => m.role === 'user');
+  const firstUserReplaced =
+    Boolean(firstUser) &&
+    Boolean(prevFirstUser) &&
+    (prevFirstUser!.id !== firstUser!.id || prevFirstUser!.content !== firstUser!.content) &&
+    base.title === deriveSessionTitle(prevFirstUser!.content);
   const nextTitle =
-    (base.title === '新对话' || !base.title) && firstUser
+    (base.title === '新对话' || !base.title || firstUserReplaced) && firstUser
       ? deriveSessionTitle(firstUser.content)
       : base.title;
 

@@ -97,3 +97,118 @@ export function buildExamQuestionAskAIPrompt(params: {
 
   return lines.join('\n');
 }
+
+/**
+ * Builds an AI tutor prompt to help the learner deeply memorize a single formula
+ * via intuition, derivation anchor, and exam traps.
+ */
+export function buildFormulaAskAIPrompt(params: {
+  chapterCode: string;
+  title: string;
+  formula: string;
+  plainRead?: string;
+  condition?: string;
+  bridgeToNext?: string;
+}): string {
+  const lines: string[] = [
+    `我正在背诵【${params.chapterCode} · ${params.title}】这条公式，请用“一句话直觉 + 推导来源 + 考场秒记口诀”帮我彻底记住它：`,
+    '',
+    `公式：${params.formula}`,
+  ];
+
+  if (params.plainRead) {
+    lines.push(`核心直觉：${params.plainRead}`);
+  }
+  if (params.condition) {
+    lines.push(`适用条件/易错点：${params.condition}`);
+  }
+  if (params.bridgeToNext) {
+    lines.push(`下游串联：${params.bridgeToNext}`);
+  }
+
+  lines.push(
+    '',
+    '请再给我出一道极短的心算小例子验证我会用它，并告诉我闭卷默写时最容易漏掉的符号或系数！',
+  );
+  return lines.join('\n');
+}
+
+/**
+ * Builds an AI tutor prompt to walk through an entire cross-chapter formula chain in one shot.
+ */
+export function buildFormulaChainAskAIPrompt(params: {
+  chainTitle: string;
+  chaptersCovered: string[];
+  stepTitles: string[];
+}): string {
+  return [
+    `我想一口气串记【${params.chainTitle}】（覆盖 ${params.chaptersCovered.join(' → ')}）：`,
+    '',
+    params.stepTitles.map((t, idx) => `${idx + 1}. ${t}`).join('\n'),
+    '',
+    '请像串糖葫芦一样，用最短的逻辑主线告诉我怎么从第 1 条公式一路推到最后一条，让我考场忘掉中间某一条也能现场推出来！',
+  ].join('\n');
+}
+
+/**
+ * Builds an AI sidebar prompt to deeply unpack a proofread question from the 1,044 teacher bank.
+ */
+export function buildTeacherQuestionAskAIPrompt(params: {
+  number: number;
+  chapterLabel: string;
+  categoryLabel: string;
+  prompt: string;
+  answer: string;
+  userDraft?: string;
+}): string {
+  const lines: string[] = [
+    `请帮我用中文彻底讲透老师练习题库第 Q${params.number} 题（${params.chapterLabel} · ${params.categoryLabel}），拆清核心直觉、数学推导步骤和考试易错点：`,
+    '',
+    `【原题】\n${params.prompt}`,
+  ];
+
+  if (params.userDraft?.trim()) {
+    lines.push('', `【我的思路/草稿】\n${params.userDraft.trim()}`);
+  }
+
+  lines.push(
+    '',
+    `【参考答案】\n${params.answer}`,
+    '',
+    params.userDraft?.trim()
+      ? '请先指出我思路里对的和漏掉的地方，再对照参考答案逐步讲清每个公式或结论是怎么来的。'
+      : '请先用大白话讲清楚这道题在考什么物理/信息直觉，再逐问展开推导与记忆钩子。',
+  );
+
+  return lines.join('\n');
+}
+
+/**
+ * Builds a mission prompt to hand a specific teacher question or chapter subset to the AI Tutor Agent.
+ */
+export function buildTeacherQuestionAgentMission(params: {
+  questionNumber?: number;
+  chapterCode?: string;
+  chapterLabel?: string;
+  categoryLabel?: string;
+  userDraft?: string;
+}): string {
+  if (typeof params.questionNumber === 'number') {
+    const base = `请调用 pick_teacher_question 抽出老师题库第 Q${params.questionNumber} 题对我进行对话式实战辅导（先不要直接剧透完整答案，而是出题并引导我分步作答与追问）。`;
+    if (params.userDraft?.trim()) {
+      return `${base}\n\n我已经先写了一版草稿，请顺便先点评我的思路再出题追问：\n${params.userDraft.trim()}`;
+    }
+    return base;
+  }
+
+  const scopeParts = [
+    params.chapterCode && params.chapterCode !== 'ALL'
+      ? `${params.chapterCode}（${params.chapterLabel ?? params.chapterCode}）`
+      : '全课程薄弱章节',
+    params.categoryLabel && params.categoryLabel !== '全部题型' ? `「${params.categoryLabel}」` : '',
+  ].filter(Boolean);
+
+  return `请先用 search_teacher_bank 查看老师 1044 题库中 ${scopeParts.join(' · ')} 的未掌握题目，然后调用 pick_teacher_question 挑一道最具代表性的原题考我，等我作答后按步骤批改并追问！`;
+}
+
+

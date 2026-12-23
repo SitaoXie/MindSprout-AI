@@ -20,10 +20,17 @@
 }
 
 .katex-display {
+  display: block;
+  max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
   padding: 0.45rem 0;
   margin: 0.65rem 0;
+}
+
+.markdown-math {
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* ============================================================================

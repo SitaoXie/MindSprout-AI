@@ -10,6 +10,8 @@ import {
   ImagePlus,
   Link2,
   MessageSquarePlus,
+  Pencil,
+  RotateCcw,
   Send,
   Settings2,
   Sparkles,
@@ -59,6 +61,10 @@ import {
   computeNextAutoScrollLock,
   shouldDetachAutoScrollOnWheel,
 } from '../utils/chatScroll';
+import {
+  findLastEditableUserMessageIndex,
+  rewindMessagesBeforeUserTurn,
+} from '../utils/chatMessageEdit';
 import { MarkdownMath } from './MarkdownMath';
 
 export interface ActiveAIContext {
@@ -153,11 +159,13 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
   const [imageWarning, setImageWarning] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [streaming, setStreaming] = useState(false);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [expandedThinkingIds, setExpandedThinkingIds] = useState<Record<string, boolean>>({});
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
   const autoScrollLockedRef = useRef<boolean>(true);
   const programmaticScrollRef = useRef<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -170,6 +178,13 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
   );
 
   const messages = useMemo(() => activeSession?.messages ?? [], [activeSession]);
+
+  const lastEditableUserIndex = useMemo(
+    () => findLastEditableUserMessageIndex(messages, 0),
+    [messages],
+  );
+  const lastEditableUserMessage =
+    lastEditableUserIndex >= 0 ? messages[lastEditableUserIndex] : null;
 
   const savedSessions = useMemo(
     () => sessions.filter((s) => s.messages.length > 0),
@@ -212,6 +227,7 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
       currentUnitMeta.unitId,
     );
     setActiveSessionId(matched?.id ?? null);
+    setEditingMessageId(null);
   }, [currentUnitMeta.chapterId, currentUnitMeta.unitId, sessions, streaming]);
 
   const scrollToBottomNow = useCallback((smooth = false) => {
@@ -328,6 +344,39 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
     setStreaming(false);
   };
 
+  const startEditMessage = (target: AIMessage) => {
+    if (streaming) {
+      stopStreaming();
+    }
+    setEditingMessageId(target.id);
+    setInput(target.content);
+    setAttachedImages(target.images ? [...target.images] : []);
+    setImageWarning(null);
+    setHistoryOpen(false);
+    requestAnimationFrame(() => {
+      const el = composerInputRef.current;
+      if (el) {
+        el.focus();
+        const len = target.content.length;
+        el.setSelectionRange(len, len);
+      }
+    });
+  };
+
+  const cancelEditMessage = () => {
+    setEditingMessageId(null);
+    setInput('');
+    setAttachedImages([]);
+    setImageWarning(null);
+  };
+
+  const handleStopAndEdit = () => {
+    stopStreaming();
+    if (lastEditableUserMessage) {
+      startEditMessage(lastEditableUserMessage);
+    }
+  };
+
   const handleAddFiles = async (files: FileList | File[]) => {
     setImageWarning(null);
     const { attachments, warning } = await processImageFiles(files, attachedImages.length);
@@ -345,6 +394,7 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
   const handleStartNewSession = () => {
     if (streaming) return;
     setActiveSessionId(null);
+    setEditingMessageId(null);
     setHistoryOpen(false);
   };
 
@@ -355,6 +405,7 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
       currentUnitMeta.unitId,
     );
     setActiveSessionId(matched?.id ?? null);
+    setEditingMessageId(null);
     setHistoryOpen(false);
   };
 
@@ -377,12 +428,13 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
   const sendMessage = async (
     rawText?: string,
     overrideContextLabel?: string,
-    opts?: { forceCurrentUnit?: boolean },
+    opts?: { forceCurrentUnit?: boolean; replaceFromMessageId?: string },
   ) => {
     const imgsToSend = rawText ? [] : attachedImages;
     const rawTrimmed = (rawText ?? input).trim();
     if ((!rawTrimmed && imgsToSend.length === 0) || streaming) return;
     const text = rawTrimmed || '请识别并分析附带图片中的公式、题目或推导步骤。';
+    const replaceId = opts?.replaceFromMessageId ?? (!rawText ? editingMessageId ?? undefined : undefined);
 
     const now = Date.now();
 
@@ -409,7 +461,11 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
         }
       : currentUnitMeta;
 
-    const priorMessages = targetSession?.messages ?? [];
+    const rawPriorMessages = targetSession?.messages ?? [];
+    const rewind = replaceId
+      ? rewindMessagesBeforeUserTurn(rawPriorMessages, replaceId, 0)
+      : null;
+    const priorMessages = rewind?.found ? rewind.truncatedMessages : rawPriorMessages;
 
     setActiveSessionId(targetSessionId);
     setHistoryOpen(false);
@@ -441,6 +497,7 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
       setInput('');
       setAttachedImages([]);
       setImageWarning(null);
+      setEditingMessageId(null);
     }
 
     setSessions((prev) =>
@@ -448,7 +505,12 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
         prev,
         targetSessionId,
         targetMeta,
-        (prevMsgs) => [...prevMsgs, userMsg, placeholderAssistant],
+        (prevMsgs) => {
+          const baseMsgs = replaceId
+            ? rewindMessagesBeforeUserTurn(prevMsgs, replaceId, 0).truncatedMessages
+            : prevMsgs;
+          return [...baseMsgs, userMsg, placeholderAssistant];
+        },
         now,
       ),
     );
@@ -1021,6 +1083,7 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
                                   type="button"
                                   onClick={() => {
                                     setActiveSessionId(session.id);
+                                    setEditingMessageId(null);
                                     setHistoryOpen(false);
                                   }}
                                   className="flex-1 min-w-0 text-left cursor-pointer"
@@ -1136,22 +1199,28 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
                 </div>
               </div>
             ) : (
-              messages.map((msg) => {
+              messages.map((msg, msgIndex) => {
                 const isUser = msg.role === 'user';
                 const isThinkOpen = expandedThinkingIds[msg.id] ?? aiConfig.showThinkingByDefault;
+                const isBeingEdited = editingMessageId === msg.id;
+                const isLastAssistantAbortedOrError =
+                  !isUser &&
+                  msgIndex === messages.length - 1 &&
+                  !msg.isStreaming &&
+                  (msg.isError || msg.content === '已手动停止生成。');
 
                 return (
-                  <div key={msg.id} className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
+                  <div key={msg.id} className={`flex min-w-0 max-w-full flex-col ${isUser ? 'items-end' : 'items-start'}`}>
                     {msg.contextLabel && isUser && (
                       <span className="mb-1 text-[10px] text-slate-400">上下文：{msg.contextLabel}</span>
                     )}
                     <div
-                      className={`max-w-[92%] rounded-lg px-3.5 py-2.5 text-sm ${
+                      className={`min-w-0 max-w-full rounded-lg px-3.5 py-2.5 text-sm ${
                         isUser
-                          ? 'bg-slate-900 text-white'
+                          ? `max-w-[92%] bg-slate-900 text-white ${isBeingEdited ? 'ring-2 ring-amber-400 ring-offset-1' : ''}`
                           : msg.isError
-                            ? 'border border-rose-200 bg-rose-50 text-rose-900 w-full'
-                            : 'border border-slate-200 bg-white text-slate-800 w-full'
+                            ? 'border border-rose-200 bg-rose-50 text-rose-900 w-full overflow-x-hidden'
+                            : 'border border-slate-200 bg-white text-slate-800 w-full overflow-x-hidden'
                       }`}
                     >
                       {/* Collapsible Thinking / Reasoning Accordion */}
@@ -1206,7 +1275,38 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
                           {msg.thinking ? '思考中，即将输出正式解答...' : '正在建立本地直连...'}
                         </div>
                       )}
+
+                      {isLastAssistantAbortedOrError && lastEditableUserMessage && (
+                        <div className="mt-2.5 pt-2 border-t border-current/15 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => startEditMessage(lastEditableUserMessage)}
+                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-800 hover:border-sky-500 hover:text-sky-800 cursor-pointer"
+                          >
+                            <RotateCcw className="h-3 w-3 text-sky-700" />
+                            <span>修改上一条并重发</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
+
+                    {isUser && (
+                      <div className="mt-1 flex items-center gap-2 px-0.5">
+                        {isBeingEdited ? (
+                          <span className="text-[11px] font-medium text-amber-700">正在下方修改此条...</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => startEditMessage(msg)}
+                            aria-label="修改该条提问并重新发送"
+                            className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-sky-700 transition-colors cursor-pointer"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            <span>修改重问</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })
@@ -1259,6 +1359,25 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
             }}
           />
 
+          {editingMessageId && (
+            <div
+              data-testid="sidebar-edit-banner"
+              className="flex items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50/90 px-2.5 py-1.5 text-[11px] text-amber-950"
+            >
+              <span className="inline-flex items-center gap-1.5 font-medium truncate">
+                <Pencil className="h-3 w-3 text-amber-700 shrink-0" />
+                <span className="truncate">正在修改上一条提问（发送后替换原提问及后续回复）</span>
+              </span>
+              <button
+                type="button"
+                onClick={cancelEditMessage}
+                className="shrink-0 font-semibold text-amber-800 hover:underline cursor-pointer"
+              >
+                取消
+              </button>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-1">
             <div className="flex flex-wrap items-center gap-1">
               {[
@@ -1278,15 +1397,28 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
               ))}
             </div>
 
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              title={`上传或粘贴手写公式/题目截图（最多 ${MAX_IMAGE_ATTACHMENTS} 张）`}
-              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:border-sky-400 hover:text-sky-800 cursor-pointer"
-            >
-              <ImagePlus className="h-3 w-3 text-sky-700" />
-              传图{attachedImages.length > 0 ? ` (${attachedImages.length}/${MAX_IMAGE_ATTACHMENTS})` : ''}
-            </button>
+            <div className="flex items-center gap-1">
+              {!editingMessageId && lastEditableUserMessage && !streaming && (
+                <button
+                  type="button"
+                  onClick={() => startEditMessage(lastEditableUserMessage)}
+                  title="修改上一条提问并重发（空输入框按 ↑ 键也可召回）"
+                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:border-sky-400 hover:text-sky-800 cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3 text-sky-700" />
+                  <span>改上一条</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                title={`上传或粘贴手写公式/题目截图（最多 ${MAX_IMAGE_ATTACHMENTS} 张）`}
+                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:border-sky-400 hover:text-sky-800 cursor-pointer"
+              >
+                <ImagePlus className="h-3 w-3 text-sky-700" />
+                传图{attachedImages.length > 0 ? ` (${attachedImages.length}/${MAX_IMAGE_ATTACHMENTS})` : ''}
+              </button>
+            </div>
           </div>
 
           {attachedImages.length > 0 && (
@@ -1315,6 +1447,7 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
 
           <div className="flex items-end gap-2">
             <textarea
+              ref={composerInputRef}
               rows={2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -1326,32 +1459,78 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
                 }
               }}
               onKeyDown={(e) => {
+                if (e.key === 'Escape' && editingMessageId) {
+                  e.preventDefault();
+                  cancelEditMessage();
+                  return;
+                }
+                if (
+                  e.key === 'ArrowUp' &&
+                  !input &&
+                  attachedImages.length === 0 &&
+                  !editingMessageId &&
+                  !streaming &&
+                  lastEditableUserMessage
+                ) {
+                  e.preventDefault();
+                  startEditMessage(lastEditableUserMessage);
+                  return;
+                }
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
                   void sendMessage();
                 }
               }}
-              placeholder="输入问题、LaTeX 公式，或直接 Ctrl+V 粘贴题目/手写图..."
-              className="flex-1 resize-none rounded-md border border-slate-300 px-3 py-2 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
+              placeholder={
+                editingMessageId
+                  ? '修改你的问题后按 Enter 重新发送（Esc 取消修改）...'
+                  : '输入问题、LaTeX 公式，或直接 Ctrl+V 粘贴题目/手写图（空输入按 ↑ 可修改上一条）...'
+              }
+              className={`flex-1 resize-none rounded-md border px-3 py-2 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none ${
+                editingMessageId
+                  ? 'border-amber-400 bg-amber-50/30 focus:border-amber-500'
+                  : 'border-slate-300 focus:border-sky-600'
+              }`}
             />
             {streaming ? (
-              <button
-                type="button"
-                onClick={stopStreaming}
-                aria-label="停止生成"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
-              >
-                <Square className="h-3.5 w-3.5 fill-current" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {lastEditableUserMessage && (
+                  <button
+                    type="button"
+                    onClick={handleStopAndEdit}
+                    aria-label="停止并修改上一条"
+                    title="中断生成并立即编辑刚才发出的提问"
+                    className="inline-flex h-9 items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    <span>改写</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={stopStreaming}
+                  aria-label="停止生成"
+                  title="停止生成"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                </button>
+              </div>
             ) : (
               <button
                 type="button"
                 disabled={!input.trim() && attachedImages.length === 0}
                 onClick={() => void sendMessage()}
-                aria-label="发送给 AI"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-sky-700 text-white hover:bg-sky-800 disabled:opacity-40 cursor-pointer"
+                aria-label={editingMessageId ? '修改并重新发送' : '发送给 AI'}
+                title={editingMessageId ? '修改并重新发送' : '发送给 AI'}
+                className={`flex h-9 shrink-0 items-center justify-center gap-1 rounded-md text-white disabled:opacity-40 cursor-pointer ${
+                  editingMessageId
+                    ? 'bg-amber-600 px-2.5 text-xs font-semibold hover:bg-amber-700'
+                    : 'w-9 bg-sky-700 hover:bg-sky-800'
+                }`}
               >
-                <Send className="h-4 w-4" />
+                <Send className="h-3.5 w-3.5" />
+                {editingMessageId && <span>重发</span>}
               </button>
             )}
           </div>
