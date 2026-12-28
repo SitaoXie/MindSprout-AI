@@ -52,6 +52,9 @@ import { MathInputEditor } from './MathInputEditor';
 interface TeacherQuestionBankStudioProps {
   onAskAI: (prompt: string, contextLabel: string) => void;
   onSendToAgentTutor?: (missionPrompt: string) => void;
+  onActiveTeacherQuestionChange?: (
+    active: { question: TeacherQuestion; draft?: string } | null,
+  ) => void;
 }
 
 const PAGE_SIZE = 20;
@@ -68,6 +71,7 @@ const STATUS_FILTERS: { id: TeacherStatusFilter; label: string }[] = [
 export const TeacherQuestionBankStudio: React.FC<TeacherQuestionBankStudioProps> = ({
   onAskAI,
   onSendToAgentTutor,
+  onActiveTeacherQuestionChange,
 }) => {
   const [progress, setProgress] = useState<TeacherBankProgressMap>(() => loadTeacherBankProgress());
   const [chapterFilter, setChapterFilter] = useState<TeacherChapterCode | 'ALL'>('ALL');
@@ -76,6 +80,7 @@ export const TeacherQuestionBankStudio: React.FC<TeacherQuestionBankStudioProps>
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [page, setPage] = useState<number>(1);
   const [expandedAnswerIds, setExpandedAnswerIds] = useState<Record<string, boolean>>({});
+  const [lastInteractedQuestionId, setLastInteractedQuestionId] = useState<string | null>(null);
   const [chaptersExpanded, setChaptersExpanded] = useState<boolean>(true);
 
   // Focused drill view state
@@ -148,11 +153,39 @@ export const TeacherQuestionBankStudio: React.FC<TeacherQuestionBankStudioProps>
     setProgress((prev) => updateTeacherQuestionProgress(prev, questionId, { draft }));
   };
 
+  const activeContextQuestion = useMemo(() => {
+    if (focusedQuestion) return focusedQuestion;
+    if (lastInteractedQuestionId) {
+      return TEACHER_QUESTIONS.find((q) => q.id === lastInteractedQuestionId) ?? null;
+    }
+    return null;
+  }, [focusedQuestion, lastInteractedQuestionId]);
+
+  useEffect(() => {
+    if (!onActiveTeacherQuestionChange) return;
+    if (!activeContextQuestion) {
+      onActiveTeacherQuestionChange(null);
+      return;
+    }
+    onActiveTeacherQuestionChange({
+      question: activeContextQuestion,
+      draft: progress[activeContextQuestion.id]?.draft,
+    });
+  }, [activeContextQuestion, progress, onActiveTeacherQuestionChange]);
+
+  useEffect(() => {
+    return () => {
+      onActiveTeacherQuestionChange?.(null);
+    };
+  }, [onActiveTeacherQuestionChange]);
+
   const handleToggleAnswer = (questionId: string) => {
+    setLastInteractedQuestionId(questionId);
     setExpandedAnswerIds((prev) => ({ ...prev, [questionId]: !prev[questionId] }));
   };
 
   const handleOpenFocus = (q: TeacherQuestion) => {
+    setLastInteractedQuestionId(q.id);
     setFocusedQuestionId(q.id);
     setFocusedRevealAnswer(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });

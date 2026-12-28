@@ -3,9 +3,13 @@ import {
   Archive,
   Bot,
   Brain,
+  Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
+  Copy,
   Cpu,
   Eye,
   EyeOff,
@@ -13,10 +17,15 @@ import {
   History,
   ImagePlus,
   Loader2,
+  Maximize2,
+  Minimize2,
+  PanelRightClose,
+  PanelRightOpen,
   Paperclip,
   Pencil,
   Play,
   Plus,
+  Presentation,
   RotateCcw,
   Send,
   Settings2,
@@ -29,8 +38,14 @@ import {
 } from 'lucide-react';
 import type { AIConfig, Chapter, ImageAttachment, LearningState } from '../types/learning';
 import type {
+  AgentAnnotatedImagePayload,
+  AgentBlackboard,
+  AgentDiagramPayload,
+  AgentLearnerProfile,
   AgentMemorySummary,
   AgentMessage,
+  AgentPlotPayload,
+  AgentPythonResult,
   AgentQuizAttempt,
   AgentQuizPayload,
   AgentSession,
@@ -42,8 +57,10 @@ import { loadExamRecords } from '../utils/examEngine';
 import { loadTeacherBankProgress } from '../utils/teacherBank';
 import { computeChapterMastery, getDueReviewCards } from '../utils/srs';
 import {
-  executeAgentTool,
+  detectSimulatedToolCallLines,
+  executeAgentToolAsync,
   parseAgentToolCalls,
+  stripSimulatedToolCallLines,
   type AgentToolContext,
 } from '../utils/agentTools';
 import {
@@ -80,9 +97,34 @@ import {
   findLastEditableUserMessageIndex,
   rewindMessagesBeforeUserTurn,
 } from '../utils/chatMessageEdit';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { loadLearnerProfile, saveLearnerProfile } from '../utils/learnerProfile';
+import {
+  clampBlackboardHeight,
+  clampFontSizePx,
+  clampVisualScalePct,
+  DEFAULT_AGENT_CHAT_FONT_SIZE,
+  DEFAULT_BLACKBOARD_FONT_SIZE,
+  DEFAULT_BLACKBOARD_HEIGHT,
+  DEFAULT_VISUAL_SCALE_PCT,
+  getBlackboardHistory,
+  MAX_TUTOR_FONT_SIZE,
+  MAX_VISUAL_SCALE_PCT,
+  MIN_BLACKBOARD_HEIGHT,
+  MIN_TUTOR_FONT_SIZE,
+  MIN_VISUAL_SCALE_PCT,
+  stepBlackboardVersion,
+  switchBlackboardVersion,
+  VISUAL_SCALE_STEP_PCT,
+} from '../utils/blackboard';
+import { collectSessionImages } from '../utils/imageAnnotator';
 import { MarkdownMath } from './MarkdownMath';
 import { AgentQuizCard } from './AgentQuizCard';
 import { AgentMemoryPanel } from './AgentMemoryPanel';
+import { AgentPlotCard } from './AgentPlotCard';
+import { AgentPythonCard } from './AgentPythonCard';
+import { AgentDiagramCard } from './AgentDiagramCard';
+import { AgentAnnotatedImageCard } from './AgentAnnotatedImageCard';
 
 interface AgentTutorStudioProps {
   chapters: Chapter[];
@@ -95,6 +137,72 @@ interface AgentTutorStudioProps {
 }
 
 const MAX_TOOL_ROUNDS = 4;
+const AGENT_COMPOSER_HEIGHT_KEY = 'infosci_agent_composer_height_v1';
+const AGENT_BLACKBOARD_HEIGHT_KEY = 'infosci_agent_blackboard_height_v1';
+const AGENT_RIGHT_PANEL_COLLAPSED_KEY = 'infosci_agent_right_panel_collapsed_v1';
+const AGENT_CHAT_FONT_SIZE_KEY = 'infosci_agent_chat_font_size_v1';
+const AGENT_BLACKBOARD_FONT_SIZE_KEY = 'infosci_agent_blackboard_font_size_v1';
+const AGENT_VISUAL_SCALE_PCT_KEY = 'infosci_agent_visual_scale_pct_v1';
+const MIN_AGENT_COMPOSER_HEIGHT = 64;
+const MAX_AGENT_COMPOSER_HEIGHT = 360;
+const DEFAULT_AGENT_COMPOSER_HEIGHT = 76;
+const EXPANDED_AGENT_COMPOSER_HEIGHT = 210;
+
+function loadStoredAgentComposerHeight(): number {
+  if (typeof window === 'undefined') return DEFAULT_AGENT_COMPOSER_HEIGHT;
+  try {
+    const raw = window.localStorage.getItem(AGENT_COMPOSER_HEIGHT_KEY);
+    if (!raw) return DEFAULT_AGENT_COMPOSER_HEIGHT;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return DEFAULT_AGENT_COMPOSER_HEIGHT;
+    return Math.min(MAX_AGENT_COMPOSER_HEIGHT, Math.max(MIN_AGENT_COMPOSER_HEIGHT, Math.round(parsed)));
+  } catch {
+    return DEFAULT_AGENT_COMPOSER_HEIGHT;
+  }
+}
+
+function loadStoredBlackboardHeight(): number {
+  if (typeof window === 'undefined') return DEFAULT_BLACKBOARD_HEIGHT;
+  try {
+    const raw = window.localStorage.getItem(AGENT_BLACKBOARD_HEIGHT_KEY);
+    if (!raw) return DEFAULT_BLACKBOARD_HEIGHT;
+    const parsed = Number(raw);
+    return clampBlackboardHeight(parsed);
+  } catch {
+    return DEFAULT_BLACKBOARD_HEIGHT;
+  }
+}
+
+function loadStoredRightPanelCollapsed(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(AGENT_RIGHT_PANEL_COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function loadStoredFontSize(storageKey: string, fallback: number): number {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return fallback;
+    return clampFontSizePx(Number(raw), fallback);
+  } catch {
+    return fallback;
+  }
+}
+
+function loadStoredVisualScalePct(): number {
+  if (typeof window === 'undefined') return DEFAULT_VISUAL_SCALE_PCT;
+  try {
+    const raw = window.localStorage.getItem(AGENT_VISUAL_SCALE_PCT_KEY);
+    if (!raw) return DEFAULT_VISUAL_SCALE_PCT;
+    return clampVisualScalePct(Number(raw), DEFAULT_VISUAL_SCALE_PCT);
+  } catch {
+    return DEFAULT_VISUAL_SCALE_PCT;
+  }
+}
 
 const QUICK_MISSIONS: {
   id: string;
@@ -110,6 +218,13 @@ const QUICK_MISSIONS: {
     prompt:
       '请先调用 search_teacher_bank 检索老师 1044 精校题库的未掌握题目，然后调用 pick_teacher_question 为我抽取 1 道经典的计算或推导原题考我（先不要剧透参考答案），等我作答后逐步点评追问！',
     featured: true,
+  },
+  {
+    id: 'evaluate-profile',
+    title: '评估学习进度并写入长期记忆',
+    subtitle: '综合章节进度、错题、公式与题库，生成跨会话持久化的已知/薄弱/未学学情画像',
+    prompt:
+      '请你调用 get_learning_overview、get_mistakes 和 get_weak_formulas 全面评估我当前的学习进度、已知/已掌握内容、薄弱点与尚未学习的知识点，然后调用 update_learner_memory 将评估结果写入我的长期学情画像记忆，并给出下一阶段学习建议。',
   },
   {
     id: 'diagnose',
@@ -138,6 +253,20 @@ const QUICK_MISSIONS: {
     subtitle: '把香农熵、KL散度、率失真、Fisher信息、卡尔曼或量子比特串起来考',
     prompt:
       '请检索全课程核心知识点，设计一道跨章对比或概念辨析互动题（例如信息论与统计推断、傅里叶采样与状态估计、经典比特与量子比特的联系），考考我是否真的融会贯通。',
+  },
+  {
+    id: 'visual-aliasing-lab',
+    title: 'U08 采样混叠与频谱交互实验',
+    subtitle: '拖动采样率 fs 与带宽 B 实时观察频谱混叠折叠，或体验旋转指针合成余弦',
+    prompt:
+      '请调用 interactive_widget 为我展示 U08 采样率 fs 与频谱混叠的交互滑块实验，并解释为什么 fs < 2B 时低通滤波无法无失真恢复原信号。',
+  },
+  {
+    id: 'python-verify-plot',
+    title: 'Python 数值验算 + 频谱绘图',
+    subtitle: '在浏览器沙箱中验算 log2、帕塞瓦尔等式与 FFT 离散谱并联动渲染针状图',
+    prompt:
+      '请调用 run_python 验算 log2(0.625)、H2(0.625) 与 8 点矩形脉冲的帕塞瓦尔时频能量守恒，并结合 render_plot 画出离散幅度谱针状图。',
   },
 ];
 
@@ -168,20 +297,46 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
   const [offlineDemoMode, setOfflineDemoMode] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const [copiedBlackboard, setCopiedBlackboard] = useState(false);
+  const [blackboardCollapsed, setBlackboardCollapsed] = useState(false);
+  const [blackboardHeight, setBlackboardHeight] = useState<number>(() =>
+    loadStoredBlackboardHeight(),
+  );
+  const [isResizingBlackboard, setIsResizingBlackboard] = useState(false);
+  const [rightPanelCollapsed, setRightPanelCollapsed] = useState<boolean>(() =>
+    loadStoredRightPanelCollapsed(),
+  );
+  const [chatFontSize, setChatFontSize] = useState<number>(() =>
+    loadStoredFontSize(AGENT_CHAT_FONT_SIZE_KEY, DEFAULT_AGENT_CHAT_FONT_SIZE),
+  );
+  const [blackboardFontSize, setBlackboardFontSize] = useState<number>(() =>
+    loadStoredFontSize(AGENT_BLACKBOARD_FONT_SIZE_KEY, DEFAULT_BLACKBOARD_FONT_SIZE),
+  );
+  const [visualScalePct, setVisualScalePct] = useState<number>(() => loadStoredVisualScalePct());
+  const [composerHeight, setComposerHeight] = useState<number>(() => loadStoredAgentComposerHeight());
+  const [isResizingComposer, setIsResizingComposer] = useState(false);
+  const [learnerProfile, setLearnerProfile] = useState<AgentLearnerProfile | null>(() =>
+    loadLearnerProfile(),
+  );
   const [runPhase, setRunPhase] = useState<string>('');
   const [isCompacting, setIsCompacting] = useState(false);
   const [compactNotice, setCompactNotice] = useState<string | null>(null);
   const [showArchivedMessages, setShowArchivedMessages] = useState(false);
   const [mobileMemoryOpen, setMobileMemoryOpen] = useState(false);
+  const [dismissedLegacyBannerIds, setDismissedLegacyBannerIds] = useState<Record<string, boolean>>({});
   const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
 
   const abortRef = useRef<AbortController | null>(null);
+  const workspacePaneRef = useRef<HTMLElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastMissionNonceRef = useRef<number>(0);
+  const latestProfileRef = useRef<AgentLearnerProfile | null>(learnerProfile);
+  const latestBlackboardRef = useRef<AgentBlackboard | null>(null);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? sessions[0],
@@ -208,15 +363,89 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
   }, [sessions]);
 
   useEffect(() => {
+    latestProfileRef.current = learnerProfile;
+    saveLearnerProfile(learnerProfile);
+  }, [learnerProfile]);
+
+  useEffect(() => {
     if (!activeSession && sessions.length > 0) {
       setActiveSessionId(sessions[0].id);
     }
   }, [activeSession, sessions]);
 
+  useEffect(() => {
+    latestBlackboardRef.current = activeSession?.blackboard ?? null;
+  }, [activeSession?.blackboard]);
+
+  const blackboardHistoryInfo = useMemo(
+    () => (activeSession?.blackboard ? getBlackboardHistory(activeSession.blackboard) : null),
+    [activeSession?.blackboard],
+  );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(AGENT_COMPOSER_HEIGHT_KEY, String(composerHeight));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [composerHeight]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(AGENT_BLACKBOARD_HEIGHT_KEY, String(blackboardHeight));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [blackboardHeight]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(AGENT_RIGHT_PANEL_COLLAPSED_KEY, rightPanelCollapsed ? '1' : '0');
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [rightPanelCollapsed]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(AGENT_CHAT_FONT_SIZE_KEY, String(chatFontSize));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [chatFontSize]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(AGENT_BLACKBOARD_FONT_SIZE_KEY, String(blackboardFontSize));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [blackboardFontSize]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(AGENT_VISUAL_SCALE_PCT_KEY, String(visualScalePct));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [visualScalePct]);
+
   // Global learning snapshot for tool context & right panel
   const formulaMastery = useMemo(() => loadFormulaMastery(), [learningState, nowMs]);
   const examRecords = useMemo(() => loadExamRecords(), [learningState, nowMs]);
   const teacherBankProgress = useMemo(() => loadTeacherBankProgress(), [learningState, nowMs]);
+
+  const sessionImages = useMemo(
+    () => (activeSession ? collectSessionImages(activeSession) : []),
+    [activeSession],
+  );
+  const sessionImageUrlById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const img of sessionImages) {
+      map.set(img.id, img.dataUrl);
+    }
+    return map;
+  }, [sessionImages]);
 
   const toolContext = useMemo<AgentToolContext>(
     () => ({
@@ -225,9 +454,22 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
       formulaMastery,
       examRecords,
       teacherBankProgress,
+      learnerProfile,
+      blackboard: activeSession?.blackboard ?? null,
+      sessionImages,
       nowMs,
     }),
-    [chapters, learningState, formulaMastery, examRecords, teacherBankProgress, nowMs],
+    [
+      chapters,
+      learningState,
+      formulaMastery,
+      examRecords,
+      teacherBankProgress,
+      learnerProfile,
+      activeSession?.blackboard,
+      sessionImages,
+      nowMs,
+    ],
   );
 
   const globalSnapshot = useMemo(() => {
@@ -263,7 +505,7 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
   );
 
   const canManualCompact = useMemo(() => {
-    const { messagesToCompact } = getCompactionSlice(activeSession, true);
+    const { messagesToCompact } = getCompactionSlice(activeSession);
     return messagesToCompact.length >= 1 && !isRunning;
   }, [activeSession, isRunning]);
 
@@ -309,12 +551,9 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
    */
   const runMemoryCompaction = async (
     targetSession: AgentSession,
-    options?: { forceManual?: boolean; preferLocal?: boolean },
+    options?: { preferLocal?: boolean },
   ): Promise<AgentSession> => {
-    const { messagesToCompact, nextSummarizedThroughIndex } = getCompactionSlice(
-      targetSession,
-      Boolean(options?.forceManual),
-    );
+    const { messagesToCompact, nextSummarizedThroughIndex } = getCompactionSlice(targetSession);
     if (messagesToCompact.length === 0) {
       return targetSession;
     }
@@ -357,10 +596,11 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
         nextSummarizedThroughIndex,
       );
       updateSessionById(targetSession.id, () => compactedSession);
+      const keptMsgs = compactedSession.messages.length - compactedSession.summarizedThroughIndex;
       setCompactNotice(
         `已将 ${messagesToCompact.length} 条历史对话压缩进长期记忆（v${nextSummary.version} · ${
           nextSummary.source === 'model' ? '模型总结' : '本地提炼'
-        }），后续仅携带记忆卡与最近 ${compactedSession.messages.length - compactedSession.summarizedThroughIndex} 条轨迹。`,
+        }），已按设定保留最近 ${Math.ceil(keptMsgs / 2)} 轮（${keptMsgs} 条）原文轨迹。`,
       );
       return compactedSession;
     } finally {
@@ -371,7 +611,7 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
 
   const handleManualCompact = async () => {
     if (!activeSession || isRunning || isCompacting) return;
-    await runMemoryCompaction(activeSession, { forceManual: true });
+    await runMemoryCompaction(activeSession);
   };
 
   const handleStop = () => {
@@ -413,6 +653,128 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
     if (lastEditableUserMessage) {
       startEditMessage(lastEditableUserMessage);
     }
+  };
+
+  const handleCopyRawReply = async (messageId: string, rawContent: string) => {
+    const ok = await copyTextToClipboard(rawContent);
+    if (!ok) return;
+    setCopiedMessageId(messageId);
+    window.setTimeout(() => {
+      setCopiedMessageId((prev) => (prev === messageId ? null : prev));
+    }, 2000);
+  };
+
+  const handleCopyBlackboard = async (rawContent: string) => {
+    const ok = await copyTextToClipboard(rawContent);
+    if (!ok) return;
+    setCopiedBlackboard(true);
+    window.setTimeout(() => setCopiedBlackboard(false), 2000);
+  };
+
+  const handleClearBlackboard = () => {
+    if (!activeSession || isRunning) return;
+    latestBlackboardRef.current = null;
+    updateSessionById(activeSession.id, (prev) => ({
+      ...prev,
+      blackboard: null,
+      updatedAt: Date.now(),
+    }));
+  };
+
+  const handleComposerResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startHeight = composerHeight;
+    setIsResizingComposer(true);
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      // Dragging UP increases composer height
+      const delta = startY - moveEvent.clientY;
+      const next = Math.min(
+        MAX_AGENT_COMPOSER_HEIGHT,
+        Math.max(MIN_AGENT_COMPOSER_HEIGHT, Math.round(startHeight + delta)),
+      );
+      setComposerHeight(next);
+    };
+
+    const handleUp = () => {
+      setIsResizingComposer(false);
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+  };
+
+  const handleBlackboardResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startHeight = blackboardHeight;
+    setIsResizingBlackboard(true);
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      // Dragging DOWN increases blackboard height
+      const delta = moveEvent.clientY - startY;
+      const workspaceHeight = workspacePaneRef.current?.clientHeight;
+      setBlackboardHeight(clampBlackboardHeight(startHeight + delta, workspaceHeight));
+    };
+
+    const handleUp = () => {
+      setIsResizingBlackboard(false);
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+  };
+
+  const handleToggleBlackboardExpandedHeight = () => {
+    const workspaceHeight = workspacePaneRef.current?.clientHeight;
+    const maxHeight = clampBlackboardHeight(9999, workspaceHeight);
+    setBlackboardHeight((prev) =>
+      prev >= maxHeight - 24 ? DEFAULT_BLACKBOARD_HEIGHT : maxHeight,
+    );
+  };
+
+  const handleStepBlackboardVersion = (delta: -1 | 1) => {
+    if (!activeSession?.blackboard) return;
+    setBlackboardCollapsed(false);
+    updateSessionById(activeSession.id, (prev) => {
+      if (!prev.blackboard) return prev;
+      return {
+        ...prev,
+        blackboard: stepBlackboardVersion(prev.blackboard, delta),
+        updatedAt: Date.now(),
+      };
+    });
+  };
+
+  const handleJumpLatestBlackboard = () => {
+    if (!activeSession?.blackboard) return;
+    const { snapshots } = getBlackboardHistory(activeSession.blackboard);
+    setBlackboardCollapsed(false);
+    updateSessionById(activeSession.id, (prev) => {
+      if (!prev.blackboard) return prev;
+      return {
+        ...prev,
+        blackboard: switchBlackboardVersion(prev.blackboard, snapshots.length - 1),
+        updatedAt: Date.now(),
+      };
+    });
+  };
+
+  const handleTriggerProfileEvaluation = async () => {
+    await sendUserMessage(
+      '请你调用 get_learning_overview、get_mistakes 和 get_weak_formulas 全面评估我当前的学习进度、已知/已掌握内容、薄弱点与尚未学习的知识点，然后调用 update_learner_memory 将评估结果写入我的长期学情画像记忆，并给出下一阶段学习建议。',
+    );
+  };
+
+  const handleSyncLegacySession = async () => {
+    await sendUserMessage(
+      '本历史对话已升级至最新版 AI 导师。请你回顾我们此前的全部对话内容，先调用 update_blackboard 把已经推导过的核心公式、已知条件与可复用结论精炼沉淀到顶部黑板，再结合我的全局进度调用 update_learner_memory 把本对话暴露的已知内容、薄弱点与未学点同步写入跨会话长期学情画像。',
+    );
   };
 
   const handleAddImageFiles = async (files: FileList | File[]) => {
@@ -520,7 +882,6 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
     // 1. Auto-compact older trajectory before sending if over context budget
     if (shouldAutoCompact(workingSession)) {
       workingSession = await runMemoryCompaction(workingSession, {
-        forceManual: false,
         preferLocal: useOffline,
       });
     }
@@ -563,17 +924,34 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
     }, 30);
 
     const startedAt = Date.now();
+    const currentSessionImages = collectSessionImages(workingSession);
 
     // Branch A: Transparent Offline Local Tool-Chain Preview
     if (useOffline) {
-      setRunPhase('Agent 正在调用本地工具检索学情与错题...');
-      const demo = runOfflineDemoAgentTurn(text, toolContext, workingSession, {
-        images: imgsToSend,
-        attachments: filesToSend,
-      });
+      setRunPhase('Agent 正在调用本地工具执行检索与可视化...');
+      const demo = runOfflineDemoAgentTurn(
+        text,
+        { ...toolContext, sessionImages: currentSessionImages },
+        workingSession,
+        {
+          images: imgsToSend,
+          attachments: filesToSend,
+        },
+      );
+      if (demo.updatedLearnerProfile) {
+        setLearnerProfile(demo.updatedLearnerProfile);
+      }
+      if (demo.blackboardUpdated) {
+        latestBlackboardRef.current = demo.updatedBlackboard ?? null;
+        if (demo.updatedBlackboard) {
+          setBlackboardCollapsed(false);
+        }
+      }
       updateSessionById(sessionId, (prev) => ({
         ...prev,
         updatedAt: Date.now(),
+        pendingCapabilitySync: false,
+        blackboard: demo.blackboardUpdated ? (demo.updatedBlackboard ?? null) : prev.blackboard,
         messages: prev.messages.map((m) =>
           m.id === assistantMsgId
             ? {
@@ -581,6 +959,10 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
                 content: demo.content,
                 toolTraces: demo.toolTraces,
                 quiz: demo.quiz,
+                plots: demo.plots,
+                pythonRuns: demo.pythonRuns,
+                diagrams: demo.diagrams,
+                annotatedImages: demo.annotatedImages,
                 isStreaming: false,
                 isOfflineDemo: true,
                 durationMs: Date.now() - startedAt,
@@ -602,22 +984,33 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
       ...workingSession,
       messages: workingSession.messages.filter((m) => m.id !== assistantMsgId),
     };
+    latestBlackboardRef.current = workingSession.blackboard ?? null;
 
     const intraTurnMessages: ChatMessageInput[] = [];
     const accumulatedTraces: AgentToolTrace[] = [];
+    const accumulatedPlots: AgentPlotPayload[] = [];
+    const accumulatedPythonRuns: AgentPythonResult[] = [];
+    const accumulatedDiagrams: AgentDiagramPayload[] = [];
+    const accumulatedAnnotatedImages: AgentAnnotatedImagePayload[] = [];
     let accumulatedThinking = '';
     let latestQuiz: AgentQuizPayload | undefined;
     let finalCleanText = '';
+    let retriedSimulatedTool = false;
 
     try {
       for (let round = 1; round <= MAX_TOOL_ROUNDS; round += 1) {
         setRunPhase(
           round === 1
             ? 'Agent 正在分析请求并规划工具调用...'
-            : `Agent 正在基于检索结果继续推理（第 ${round} 步）...`,
+            : `Agent 正在基于工具返回结果继续推理（第 ${round} 步）...`,
         );
 
-        const promptMessages = buildAgentModelMessages(sessionForPrompt, intraTurnMessages);
+        sessionForPrompt.blackboard = latestBlackboardRef.current;
+        const promptMessages = buildAgentModelMessages(
+          sessionForPrompt,
+          intraTurnMessages,
+          latestProfileRef.current,
+        );
 
         const streamRes = await streamAIChat(aiConfig, promptMessages, {
           signal: controller.signal,
@@ -637,6 +1030,15 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
                       thinking: [accumulatedThinking, thinking].filter(Boolean).join('\n\n'),
                       toolTraces: [...accumulatedTraces],
                       quiz: latestQuiz,
+                      plots: accumulatedPlots.length > 0 ? [...accumulatedPlots] : undefined,
+                      pythonRuns:
+                        accumulatedPythonRuns.length > 0 ? [...accumulatedPythonRuns] : undefined,
+                      diagrams:
+                        accumulatedDiagrams.length > 0 ? [...accumulatedDiagrams] : undefined,
+                      annotatedImages:
+                        accumulatedAnnotatedImages.length > 0
+                          ? [...accumulatedAnnotatedImages]
+                          : undefined,
                       isStreaming: true,
                     }
                   : m,
@@ -654,23 +1056,86 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
         const { toolCalls, cleanText } = parseAgentToolCalls(streamRes.content);
 
         if (toolCalls.length === 0) {
-          finalCleanText = cleanText || streamRes.content.trim();
+          const simulatedTools = detectSimulatedToolCallLines(cleanText || streamRes.content);
+          if (simulatedTools.length > 0 && !retriedSimulatedTool && round < MAX_TOOL_ROUNDS) {
+            retriedSimulatedTool = true;
+            setRunPhase(`检测到模型未发出真实工具调用（${simulatedTools.join('、')}），正在自动补发真实调用...`);
+            intraTurnMessages.push({
+              role: 'assistant',
+              content: streamRes.content,
+            });
+            intraTurnMessages.push({
+              role: 'user',
+              content: `【系统拦截纠正】你刚才只在回复正文里手写了 "[工具 ${simulatedTools.join('/')} -> ...]" 纯文本，并没有发出真正的 <tool_call> 标签，因此黑板/工具完全没有实际更新！请立刻输出标准 <tool_call>{"name":"${simulatedTools[0]}","arguments":{...}}</tool_call> 完成真实更新，然后再给学生简洁回复，严禁再在正文中手写 "[工具 ...]"。`,
+            });
+            continue;
+          }
+          finalCleanText = stripSimulatedToolCallLines(cleanText || streamRes.content.trim());
           break;
         }
 
         // Execute all tool calls requested in this round
         const roundToolResults: string[] = [];
         let hasRetrievalTool = false;
+        let hasWriteActionTool = false;
+
+        const WRITE_ONLY_TOOLS = new Set([
+          'create_practice_quiz',
+          'update_learner_memory',
+          'update_blackboard',
+          'render_plot',
+          'interactive_widget',
+          'render_diagram',
+          'annotate_image',
+        ]);
 
         for (const call of toolCalls) {
-          setRunPhase(`Agent 正在调用工具：${call.name}...`);
-          if (call.name !== 'create_practice_quiz' && call.name !== 'pick_teacher_question') {
+          setRunPhase(
+            call.name === 'run_python'
+              ? 'Agent 正在浏览器 Python 沙箱中执行数值验算...'
+              : `Agent 正在调用工具：${call.name}...`,
+          );
+          if (!WRITE_ONLY_TOOLS.has(call.name)) {
             hasRetrievalTool = true;
+          } else {
+            hasWriteActionTool = true;
           }
-          const outcome = executeAgentTool(call, toolContext);
+          const outcome = await executeAgentToolAsync(call, {
+            ...toolContext,
+            sessionImages: currentSessionImages,
+            learnerProfile: latestProfileRef.current,
+            blackboard: latestBlackboardRef.current,
+          });
           accumulatedTraces.push(outcome.trace);
           if (outcome.emittedQuiz) {
             latestQuiz = outcome.emittedQuiz;
+          }
+          if (outcome.emittedPlot) {
+            accumulatedPlots.push(outcome.emittedPlot);
+          }
+          if (outcome.emittedPythonRun) {
+            accumulatedPythonRuns.push(outcome.emittedPythonRun);
+          }
+          if (outcome.emittedDiagram) {
+            accumulatedDiagrams.push(outcome.emittedDiagram);
+          }
+          if (outcome.emittedAnnotatedImage) {
+            accumulatedAnnotatedImages.push(outcome.emittedAnnotatedImage);
+          }
+          if (outcome.updatedLearnerProfile) {
+            latestProfileRef.current = outcome.updatedLearnerProfile;
+            setLearnerProfile(outcome.updatedLearnerProfile);
+          }
+          if (outcome.blackboardUpdated) {
+            latestBlackboardRef.current = outcome.updatedBlackboard ?? null;
+            if (outcome.updatedBlackboard) {
+              setBlackboardCollapsed(false);
+            }
+            updateSessionById(sessionId, (prev) => ({
+              ...prev,
+              blackboard: outcome.updatedBlackboard ?? null,
+              updatedAt: Date.now(),
+            }));
           }
           roundToolResults.push(
             `<tool_result name="${call.name}">\n${outcome.trace.output}\n</tool_result>`,
@@ -687,15 +1152,24 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
                   thinking: accumulatedThinking,
                   toolTraces: [...accumulatedTraces],
                   quiz: latestQuiz,
+                  plots: accumulatedPlots.length > 0 ? [...accumulatedPlots] : undefined,
+                  pythonRuns:
+                    accumulatedPythonRuns.length > 0 ? [...accumulatedPythonRuns] : undefined,
+                  diagrams: accumulatedDiagrams.length > 0 ? [...accumulatedDiagrams] : undefined,
+                  annotatedImages:
+                    accumulatedAnnotatedImages.length > 0
+                      ? [...accumulatedAnnotatedImages]
+                      : undefined,
                   isStreaming: true,
                 }
               : m,
           ),
         }));
 
-        // If the model ONLY emitted a quiz-rendering tool and already wrote a clear prompt message, finish now
-        if (!hasRetrievalTool && latestQuiz && cleanText.length >= 16) {
-          finalCleanText = cleanText;
+        // If the model ONLY emitted write/visual tools and already wrote a clear reply, finish now
+        const sanitizedCleanText = stripSimulatedToolCallLines(cleanText);
+        if (!hasRetrievalTool && (latestQuiz || hasWriteActionTool) && sanitizedCleanText.length >= 16) {
+          finalCleanText = sanitizedCleanText;
           break;
         }
 
@@ -714,13 +1188,18 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
             cleanText ||
             (latestQuiz
               ? '我已结合你的全局学情生成了下方互动题，请直接尝试作答，随后发给我点评！'
-              : '已完成工具检索，请展开上方「Agent 工具执行轨迹」查看详情，或继续追问。');
+              : accumulatedPlots.length > 0 ||
+                  accumulatedDiagrams.length > 0 ||
+                  accumulatedAnnotatedImages.length > 0
+                ? '已为你生成下方可视化图示与批注，可直接在图上交互查看细节。'
+                : '已完成工具检索与验算，请展开上方「Agent 工具执行轨迹」查看详情，或继续追问。');
         }
       }
 
       updateSessionById(sessionId, (prev) => ({
         ...prev,
         updatedAt: Date.now(),
+        pendingCapabilitySync: false,
         messages: prev.messages.map((m) =>
           m.id === assistantMsgId
             ? {
@@ -731,6 +1210,11 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
                 thinking: accumulatedThinking || undefined,
                 toolTraces: accumulatedTraces,
                 quiz: latestQuiz,
+                plots: accumulatedPlots.length > 0 ? accumulatedPlots : undefined,
+                pythonRuns: accumulatedPythonRuns.length > 0 ? accumulatedPythonRuns : undefined,
+                diagrams: accumulatedDiagrams.length > 0 ? accumulatedDiagrams : undefined,
+                annotatedImages:
+                  accumulatedAnnotatedImages.length > 0 ? accumulatedAnnotatedImages : undefined,
                 isStreaming: false,
                 durationMs: Date.now() - startedAt,
               }
@@ -750,9 +1234,14 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
                 ...m,
                 content: isAbort
                   ? m.content || '已中止本次 Agent 执行。'
-                  : `无法连接当前配置的 AI 接口（${aiConfig.model} @ ${aiConfig.baseUrl}）：${errMsg}\n\n你可以在右上角检查「AI 接口配置」，或直接点击下方按钮切换为**本地离线演练模式**体验真实学情工具链与记忆压缩。`,
+                  : `无法连接当前配置的 AI 接口（${aiConfig.model} @ ${aiConfig.baseUrl}）：${errMsg}\n\n你可以在右上角检查「AI 接口配置」，或直接点击下方按钮切换为**本地离线演练模式**体验真实学情工具链、可视化绘图与数值验算。`,
                 toolTraces: accumulatedTraces,
                 quiz: latestQuiz,
+                plots: accumulatedPlots.length > 0 ? accumulatedPlots : undefined,
+                pythonRuns: accumulatedPythonRuns.length > 0 ? accumulatedPythonRuns : undefined,
+                diagrams: accumulatedDiagrams.length > 0 ? accumulatedDiagrams : undefined,
+                annotatedImages:
+                  accumulatedAnnotatedImages.length > 0 ? accumulatedAnnotatedImages : undefined,
                 isStreaming: false,
                 isError: !isAbort,
                 durationMs: Date.now() - startedAt,
@@ -886,6 +1375,31 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
                   <span>修改重问</span>
                 </button>
               )
+            )}
+            {!isUser && !msg.isStreaming && msg.content.trim().length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleCopyRawReply(msg.id, msg.content)}
+                aria-label="复制模型回复原文"
+                title="复制渲染前的原始 Markdown 与 LaTeX 源码"
+                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                  copiedMessageId === msg.id
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'text-slate-500 hover:bg-slate-100 hover:text-sky-800'
+                }`}
+              >
+                {copiedMessageId === msg.id ? (
+                  <>
+                    <Check className="h-3 w-3" />
+                    <span>已复制原文</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>复制原文</span>
+                  </>
+                )}
+              </button>
             )}
             {msg.durationMs !== undefined && !msg.isStreaming && (
               <span className="font-mono tabular-nums">{(msg.durationMs / 1000).toFixed(1)}s</span>
@@ -1046,9 +1560,9 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
         )}
 
         {/* Message Body */}
-        <div className="text-sm text-slate-900 leading-relaxed">
+        <div className="text-slate-900 leading-relaxed">
           {msg.content ? (
-            <MarkdownMath content={msg.content} />
+            <MarkdownMath content={msg.content} fontSizePx={chatFontSize} />
           ) : msg.isStreaming ? (
             <span className="inline-flex items-center gap-2 text-xs text-slate-500">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-700" />
@@ -1105,6 +1619,55 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
           </div>
         )}
 
+        {/* Rich Tool Outputs: Declarative Plots / Interactive Sliders, Python Sandbox, Mermaid Diagrams, Annotated Photos */}
+        {!isUser && msg.pythonRuns && msg.pythonRuns.length > 0 && (
+          <div className="space-y-2">
+            {msg.pythonRuns.map((run) => (
+              <AgentPythonCard key={run.id} initialRun={run} />
+            ))}
+          </div>
+        )}
+
+        {!isUser && msg.plots && msg.plots.length > 0 && (
+          <div className="space-y-2">
+            {msg.plots.map((plot) => (
+              <AgentPlotCard
+                key={plot.id}
+                payload={plot}
+                scalePct={visualScalePct}
+                onScaleChange={setVisualScalePct}
+              />
+            ))}
+          </div>
+        )}
+
+        {!isUser && msg.diagrams && msg.diagrams.length > 0 && (
+          <div className="space-y-2">
+            {msg.diagrams.map((diagram) => (
+              <AgentDiagramCard
+                key={diagram.id}
+                payload={diagram}
+                scalePct={visualScalePct}
+                onScaleChange={setVisualScalePct}
+              />
+            ))}
+          </div>
+        )}
+
+        {!isUser && msg.annotatedImages && msg.annotatedImages.length > 0 && (
+          <div className="space-y-2">
+            {msg.annotatedImages.map((ann) => (
+              <AgentAnnotatedImageCard
+                key={ann.id}
+                payload={ann}
+                resolvedImageDataUrl={sessionImageUrlById.get(ann.imageId) || ann.imageDataUrl}
+                scalePct={visualScalePct}
+                onScaleChange={setVisualScalePct}
+              />
+            ))}
+          </div>
+        )}
+
         {/* Interactive Inline Quiz Card emitted by create_practice_quiz */}
         {!isUser && msg.quiz && (
           <AgentQuizCard
@@ -1121,7 +1684,7 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
   };
 
   return (
-    <main className="mx-auto max-w-[1380px] px-4 sm:px-6 py-5 space-y-4">
+    <main className="mx-auto max-w-[1520px] px-4 sm:px-6 py-4 space-y-3">
       {/* Top Workspace Control Bar */}
       <section className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
@@ -1197,6 +1760,113 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
             <span>{offlineDemoMode ? '离线演练：开' : '离线演练'}</span>
           </button>
 
+          {/* AI Tutor Chat Font Size Control */}
+          <div
+            data-testid="agent-chat-font-control"
+            className="inline-flex items-center rounded-md border border-slate-300 bg-white divide-x divide-slate-200 text-xs"
+            title="调整 AI 导师对话与输入区字号（双击字号恢复默认）"
+          >
+            <button
+              type="button"
+              data-testid="agent-chat-font-dec"
+              aria-label="减小 AI 导师对话字号"
+              disabled={chatFontSize <= MIN_TUTOR_FONT_SIZE}
+              onClick={() =>
+                setChatFontSize((s) => clampFontSizePx(s - 1, DEFAULT_AGENT_CHAT_FONT_SIZE))
+              }
+              className="px-2 py-1.5 font-semibold text-slate-700 hover:bg-sky-50 hover:text-sky-800 disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
+            >
+              A-
+            </button>
+            <button
+              type="button"
+              data-testid="agent-chat-font-value"
+              onDoubleClick={() => setChatFontSize(DEFAULT_AGENT_CHAT_FONT_SIZE)}
+              title="当前对话字号（双击恢复默认 15px）"
+              className="px-2 py-1.5 font-mono text-[11px] text-slate-600 tabular-nums hover:text-sky-800 cursor-pointer"
+            >
+              {chatFontSize}px
+            </button>
+            <button
+              type="button"
+              data-testid="agent-chat-font-inc"
+              aria-label="增大 AI 导师对话字号"
+              disabled={chatFontSize >= MAX_TUTOR_FONT_SIZE}
+              onClick={() =>
+                setChatFontSize((s) => clampFontSizePx(s + 1, DEFAULT_AGENT_CHAT_FONT_SIZE))
+              }
+              className="px-2 py-1.5 font-semibold text-slate-700 hover:bg-sky-50 hover:text-sky-800 disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
+            >
+              A+
+            </button>
+          </div>
+
+          {/* AI Tutor Chart & Diagram Size Control */}
+          <div
+            data-testid="agent-visual-scale-control"
+            className="inline-flex items-center rounded-md border border-slate-300 bg-white divide-x divide-slate-200 text-xs"
+            title="调整函数图、结构图与批注图显示尺寸（双击恢复 100%）"
+          >
+            <button
+              type="button"
+              data-testid="agent-visual-scale-dec"
+              aria-label="缩小图表尺寸"
+              disabled={visualScalePct <= MIN_VISUAL_SCALE_PCT}
+              onClick={() =>
+                setVisualScalePct((s) => clampVisualScalePct(s - VISUAL_SCALE_STEP_PCT))
+              }
+              className="px-2 py-1.5 font-semibold text-slate-700 hover:bg-sky-50 hover:text-sky-800 disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
+            >
+              图-
+            </button>
+            <button
+              type="button"
+              data-testid="agent-visual-scale-value"
+              onDoubleClick={() => setVisualScalePct(DEFAULT_VISUAL_SCALE_PCT)}
+              title="当前图表缩放比例（双击恢复默认 100%）"
+              className="px-2 py-1.5 font-mono text-[11px] text-slate-600 tabular-nums hover:text-sky-800 cursor-pointer"
+            >
+              {visualScalePct}%
+            </button>
+            <button
+              type="button"
+              data-testid="agent-visual-scale-inc"
+              aria-label="放大图表尺寸"
+              disabled={visualScalePct >= MAX_VISUAL_SCALE_PCT}
+              onClick={() =>
+                setVisualScalePct((s) => clampVisualScalePct(s + VISUAL_SCALE_STEP_PCT))
+              }
+              className="px-2 py-1.5 font-semibold text-slate-700 hover:bg-sky-50 hover:text-sky-800 disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
+            >
+              图+
+            </button>
+          </div>
+
+          {/* Desktop Right Sidebar Collapse Toggle */}
+          <button
+            type="button"
+            onClick={() => setRightPanelCollapsed((v) => !v)}
+            aria-pressed={rightPanelCollapsed}
+            title={rightPanelCollapsed ? '展开右侧学情画像与记忆压缩栏' : '收起右侧栏以获得更宽的问答与黑板空间'}
+            className={`hidden lg:inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              rightPanelCollapsed
+                ? 'border-sky-300 bg-sky-50/80 text-sky-800 hover:bg-sky-100/80'
+                : 'border-slate-300 bg-white text-slate-700 hover:border-sky-500 hover:text-sky-800'
+            }`}
+          >
+            {rightPanelCollapsed ? (
+              <>
+                <PanelRightOpen className="h-3.5 w-3.5" />
+                <span>展开右侧栏</span>
+              </>
+            ) : (
+              <>
+                <PanelRightClose className="h-3.5 w-3.5" />
+                <span>收起右侧栏</span>
+              </>
+            )}
+          </button>
+
           {/* Mobile Memory Drawer Toggle */}
           <button
             type="button"
@@ -1214,9 +1884,11 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
         <div className="lg:hidden">
           <AgentMemoryPanel
             memorySummary={activeSession.memorySummary}
+            learnerProfile={learnerProfile}
             budget={budget}
             autoCompact={activeSession.autoCompact}
             isCompacting={isCompacting}
+            isRunning={isRunning}
             canManualCompact={canManualCompact}
             snapshot={globalSnapshot}
             onToggleAutoCompact={() =>
@@ -1246,6 +1918,12 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
                 updatedAt: Date.now(),
               }))
             }
+            onEvaluateLearnerProfile={() => {
+              setMobileMemoryOpen(false);
+              void handleTriggerProfileEvaluation();
+            }}
+            onUpdateLearnerProfile={(next) => setLearnerProfile(next)}
+            onClearLearnerProfile={() => setLearnerProfile(null)}
             onQuickPrompt={(p) => {
               setMobileMemoryOpen(false);
               void sendUserMessage(p);
@@ -1254,10 +1932,16 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
         </div>
       )}
 
-      {/* Main 2-Column Desktop Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left/Main Teaching Thread (8 cols) */}
-        <section className="lg:col-span-8 flex flex-col rounded-lg border border-slate-200 bg-white overflow-hidden lg:h-[calc(100vh-10.75rem)] lg:min-h-[540px]">
+      {/* Main Desktop Grid (Full-Width when Right Panel Collapsed) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* Left/Main Teaching Thread (Full viewport height when scrolled into view) */}
+        <section
+          ref={workspacePaneRef}
+          data-testid="agent-workspace-pane"
+          className={`${
+            rightPanelCollapsed ? 'lg:col-span-12' : 'lg:col-span-8'
+          } flex flex-col rounded-lg border border-slate-200 bg-white overflow-hidden lg:h-[calc(100vh-4.75rem)] lg:min-h-[580px] lg:sticky lg:top-[4.25rem]`}
+        >
           {/* Compact Notice Banner */}
           {compactNotice && (
             <div className="flex items-center justify-between gap-2 border-b border-emerald-200 bg-emerald-50/70 px-4 py-2 text-xs text-emerald-900 shrink-0">
@@ -1275,8 +1959,361 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
             </div>
           )}
 
+          {/* Legacy Conversation Upgraded Notice Banner */}
+          {activeSession.pendingCapabilitySync && !dismissedLegacyBannerIds[activeSession.id] && (
+            <div
+              data-testid="agent-legacy-upgrade-banner"
+              className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-200 bg-sky-50/80 px-4 py-2 text-xs text-sky-950 shrink-0"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles className="h-3.5 w-3.5 text-sky-700 shrink-0" />
+                <span className="leading-snug">
+                  <strong>此历史对话已自动升级至最新版 AI 导师</strong>：续聊时将自动启用 AI 黑板、长期学情画像、声明式科学绘图、Python 数值验算、Mermaid 结构图与手写图框选批注。
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={isRunning}
+                  onClick={() => void handleSyncLegacySession()}
+                  className="rounded border border-sky-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-40 cursor-pointer"
+                >
+                  一键沉淀到黑板与长期记忆
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDismissedLegacyBannerIds((prev) => ({
+                      ...prev,
+                      [activeSession.id]: true,
+                    }))
+                  }
+                  className="text-[11px] font-medium text-sky-700 hover:underline cursor-pointer"
+                >
+                  知道了
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Collapsible Sticky AI Tutor Blackboard (Pinned Key Conclusions & Formulas) */}
+          <div
+            data-testid="agent-blackboard"
+            className="shrink-0 border-b border-slate-200 bg-slate-50/90"
+          >
+            {activeSession.blackboard && activeSession.blackboard.content.trim() ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+                  <button
+                    type="button"
+                    data-testid="agent-blackboard-toggle"
+                    aria-expanded={!blackboardCollapsed}
+                    onClick={() => setBlackboardCollapsed((v) => !v)}
+                    className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
+                  >
+                    <Presentation className="h-3.5 w-3.5 text-sky-700 shrink-0" />
+                    <span className="text-xs font-bold text-slate-900 truncate group-hover:text-sky-800">
+                      AI 导师黑板 · {activeSession.blackboard.title}
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-500 shrink-0">
+                      v{activeSession.blackboard.version}
+                    </span>
+                    {blackboardHistoryInfo &&
+                      blackboardHistoryInfo.snapshots.length > 1 &&
+                      blackboardHistoryInfo.activeIndex <
+                        blackboardHistoryInfo.snapshots.length - 1 && (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 shrink-0">
+                          历史版
+                        </span>
+                      )}
+                    {blackboardCollapsed ? (
+                      <ChevronDown className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+                    ) : (
+                      <ChevronUp className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+                    )}
+                  </button>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {blackboardHistoryInfo && blackboardHistoryInfo.snapshots.length > 1 && (
+                      <div
+                        data-testid="agent-blackboard-version-nav"
+                        className="inline-flex items-center rounded border border-slate-200 bg-white divide-x divide-slate-200 text-[11px]"
+                      >
+                        <button
+                          type="button"
+                          data-testid="agent-blackboard-prev"
+                          aria-label="切换上一版板书"
+                          title="查看上一版板书"
+                          disabled={blackboardHistoryInfo.activeIndex <= 0}
+                          onClick={() => handleStepBlackboardVersion(-1)}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 font-medium text-slate-700 hover:bg-sky-50 hover:text-sky-800 disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          <ChevronLeft className="h-3 w-3" />
+                          <span>上一版</span>
+                        </button>
+                        <span
+                          data-testid="agent-blackboard-version-counter"
+                          className="px-1.5 py-0.5 font-mono text-[10px] text-slate-500 tabular-nums"
+                        >
+                          {blackboardHistoryInfo.activeIndex + 1}/
+                          {blackboardHistoryInfo.snapshots.length}
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="agent-blackboard-next"
+                          aria-label="切换下一版板书"
+                          title="查看下一版板书"
+                          disabled={
+                            blackboardHistoryInfo.activeIndex >=
+                            blackboardHistoryInfo.snapshots.length - 1
+                          }
+                          onClick={() => handleStepBlackboardVersion(1)}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 font-medium text-slate-700 hover:bg-sky-50 hover:text-sky-800 disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          <span>下一版</span>
+                          <ChevronRight className="h-3 w-3" />
+                        </button>
+                        {blackboardHistoryInfo.activeIndex <
+                          blackboardHistoryInfo.snapshots.length - 1 && (
+                          <button
+                            type="button"
+                            data-testid="agent-blackboard-latest"
+                            onClick={handleJumpLatestBlackboard}
+                            title="回到最新版板书"
+                            className="px-1.5 py-0.5 font-semibold text-sky-700 hover:bg-sky-50 cursor-pointer"
+                          >
+                            回最新
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {!blackboardCollapsed && (
+                      <div
+                        data-testid="agent-blackboard-font-control"
+                        className="inline-flex items-center rounded border border-slate-200 bg-white divide-x divide-slate-200 text-[11px]"
+                        title="调整黑板字号（双击字号恢复默认）"
+                      >
+                        <button
+                          type="button"
+                          data-testid="agent-blackboard-font-dec"
+                          aria-label="减小黑板字号"
+                          disabled={blackboardFontSize <= MIN_TUTOR_FONT_SIZE}
+                          onClick={() =>
+                            setBlackboardFontSize((s) =>
+                              clampFontSizePx(s - 1, DEFAULT_BLACKBOARD_FONT_SIZE),
+                            )
+                          }
+                          className="px-1.5 py-0.5 font-semibold text-slate-600 hover:bg-sky-50 hover:text-sky-800 disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          A-
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="agent-blackboard-font-value"
+                          onDoubleClick={() => setBlackboardFontSize(DEFAULT_BLACKBOARD_FONT_SIZE)}
+                          title="当前黑板字号（双击恢复默认 13px）"
+                          className="px-1.5 py-0.5 font-mono text-[10px] text-slate-500 tabular-nums hover:text-sky-800 cursor-pointer"
+                        >
+                          {blackboardFontSize}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="agent-blackboard-font-inc"
+                          aria-label="增大黑板字号"
+                          disabled={blackboardFontSize >= MAX_TUTOR_FONT_SIZE}
+                          onClick={() =>
+                            setBlackboardFontSize((s) =>
+                              clampFontSizePx(s + 1, DEFAULT_BLACKBOARD_FONT_SIZE),
+                            )
+                          }
+                          className="px-1.5 py-0.5 font-semibold text-slate-600 hover:bg-sky-50 hover:text-sky-800 disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          A+
+                        </button>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyBlackboard(activeSession.blackboard!.content)}
+                      aria-label="复制黑板原文"
+                      title="复制黑板上的原始 Markdown 与 LaTeX"
+                      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                        copiedBlackboard
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-sky-400 hover:text-sky-800'
+                      }`}
+                    >
+                      {copiedBlackboard ? (
+                        <>
+                          <Check className="h-3 w-3" />
+                          <span>已复制</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          <span>复制</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isRunning}
+                      onClick={handleClearBlackboard}
+                      aria-label="清空 AI 导师黑板"
+                      title="清空本会话黑板内容"
+                      className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-500 hover:border-rose-300 hover:text-rose-700 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>清空</span>
+                    </button>
+                    {!blackboardCollapsed && (
+                      <button
+                        type="button"
+                        data-testid="agent-blackboard-expand-height"
+                        onClick={handleToggleBlackboardExpandedHeight}
+                        title="一键放大或恢复黑板高度（也可拖拽黑板底边自由调节）"
+                        className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:border-sky-400 hover:text-sky-800 cursor-pointer"
+                      >
+                        {blackboardHeight >=
+                        clampBlackboardHeight(9999, workspacePaneRef.current?.clientHeight) - 24 ? (
+                          <>
+                            <Minimize2 className="h-3 w-3" />
+                            <span>还原高度</span>
+                          </>
+                        ) : (
+                          <>
+                            <Maximize2 className="h-3 w-3" />
+                            <span>拉高黑板</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setBlackboardCollapsed((v) => !v)}
+                      className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-sky-700 hover:border-sky-400 cursor-pointer"
+                    >
+                      {blackboardCollapsed ? '展开黑板' : '折叠黑板'}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="agent-right-panel-toggle"
+                      aria-pressed={rightPanelCollapsed}
+                      onClick={() => setRightPanelCollapsed((v) => !v)}
+                      title={rightPanelCollapsed ? '展开右侧学情画像与记忆压缩栏' : '收起右侧栏以获得更宽视野'}
+                      className={`hidden lg:inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                        rightPanelCollapsed
+                          ? 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-sky-400 hover:text-sky-800'
+                      }`}
+                    >
+                      {rightPanelCollapsed ? (
+                        <>
+                          <PanelRightOpen className="h-3 w-3" />
+                          <span>展开右侧</span>
+                        </>
+                      ) : (
+                        <>
+                          <PanelRightClose className="h-3 w-3" />
+                          <span>收起右侧</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {!blackboardCollapsed && (
+                  <>
+                    <div
+                      data-testid="agent-blackboard-body"
+                      style={{ height: `${blackboardHeight}px` }}
+                      className="border-t border-slate-200/80 bg-white px-4 py-2.5 overflow-y-auto text-slate-800"
+                    >
+                      <MarkdownMath
+                        content={activeSession.blackboard.content}
+                        compact
+                        fontSizePx={blackboardFontSize}
+                      />
+                    </div>
+                    <div
+                      role="separator"
+                      aria-orientation="horizontal"
+                      aria-label="上下拖拽调整 AI 导师黑板高度"
+                      aria-valuemin={MIN_BLACKBOARD_HEIGHT}
+                      aria-valuemax={clampBlackboardHeight(
+                        9999,
+                        workspacePaneRef.current?.clientHeight,
+                      )}
+                      aria-valuenow={blackboardHeight}
+                      data-testid="agent-blackboard-resize-handle"
+                      onPointerDown={handleBlackboardResizeStart}
+                      onDoubleClick={() => setBlackboardHeight(DEFAULT_BLACKBOARD_HEIGHT)}
+                      title="按住上下拖拽调整黑板高度（双击恢复默认）"
+                      className="group flex h-3 cursor-row-resize items-center justify-center border-t border-slate-100 bg-slate-50/90 hover:bg-sky-50/70 select-none touch-none transition-colors"
+                    >
+                      <span
+                        className={`h-1 w-14 rounded-full transition-colors ${
+                          isResizingBlackboard
+                            ? 'bg-sky-600'
+                            : 'bg-slate-300 group-hover:bg-sky-500'
+                        }`}
+                      />
+                    </div>
+                  </>
+                )}
+              </>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5 text-[11px] text-slate-500">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Presentation className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                  <span className="truncate">
+                    <strong className="font-semibold text-slate-700">AI 导师黑板</strong> · 暂无板书（逐题解答时导师可将关键公式与已知结论固定在这里随时复用）
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isRunning}
+                    onClick={() =>
+                      void sendUserMessage(
+                        '请调用 update_blackboard 工具，把当前最核心的公式、关键结论与易错条件整理写到黑板上，方便我逐题解答时随时对照复用。',
+                      )
+                    }
+                    className="font-semibold text-sky-700 hover:underline disabled:opacity-40 cursor-pointer"
+                  >
+                    让导师记下关键结论
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="agent-right-panel-toggle"
+                    aria-pressed={rightPanelCollapsed}
+                    onClick={() => setRightPanelCollapsed((v) => !v)}
+                    title={rightPanelCollapsed ? '展开右侧学情画像与记忆压缩栏' : '收起右侧栏以获得更宽视野'}
+                    className={`hidden lg:inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                      rightPanelCollapsed
+                        ? 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
+                        : 'border-slate-200 bg-white text-slate-600 hover:border-sky-400 hover:text-sky-800'
+                    }`}
+                  >
+                    {rightPanelCollapsed ? (
+                      <>
+                        <PanelRightOpen className="h-3 w-3" />
+                        <span>展开右侧</span>
+                      </>
+                    ) : (
+                      <>
+                        <PanelRightClose className="h-3 w-3" />
+                        <span>收起右侧</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Conversation Timeline */}
-          <div className="flex-1 min-h-[220px] max-h-[62vh] lg:max-h-none p-4 sm:p-5 space-y-4 overflow-y-auto bg-slate-50/40">
+          <div className="flex-1 min-h-[120px] max-h-[62vh] lg:max-h-none p-4 sm:p-5 space-y-4 overflow-y-auto bg-slate-50/40">
             {activeSession.messages.length === 0 ? (
               <div className="py-4 space-y-5">
                 <div className="space-y-1.5">
@@ -1416,10 +2453,33 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
                 void handleAddMixedFiles(e.dataTransfer.files);
               }
             }}
-            className={`relative shrink-0 border-t border-slate-200 bg-white p-3 space-y-2 transition-colors ${
+            className={`relative shrink-0 border-t border-slate-200 bg-white px-3 pb-3 pt-1.5 space-y-2 transition-colors ${
               isDraggingFiles ? 'bg-sky-50/70 ring-2 ring-inset ring-sky-400' : ''
             }`}
           >
+            {/* Top Vertical Drag-Resize Handle for Composer Height */}
+            <div
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="上下拖拽调整 AI 导师输入框高度"
+              aria-valuemin={MIN_AGENT_COMPOSER_HEIGHT}
+              aria-valuemax={MAX_AGENT_COMPOSER_HEIGHT}
+              aria-valuenow={composerHeight}
+              data-testid="agent-composer-resize-handle"
+              onPointerDown={handleComposerResizeStart}
+              onDoubleClick={() => setComposerHeight(DEFAULT_AGENT_COMPOSER_HEIGHT)}
+              title="按住上下拖拽调整输入框高度（双击恢复默认高度）"
+              className="group -mx-3 -mt-1.5 flex h-3.5 cursor-row-resize items-center justify-center select-none touch-none"
+            >
+              <span
+                className={`h-1 w-12 rounded-full transition-colors ${
+                  isResizingComposer
+                    ? 'bg-sky-600'
+                    : 'bg-slate-200 group-hover:bg-sky-400'
+                }`}
+              />
+            </div>
+
             {isDraggingFiles && (
               <div className="pointer-events-none flex items-center justify-center rounded-md border border-dashed border-sky-400 bg-sky-50/90 py-2.5 text-xs font-semibold text-sky-800">
                 松开即可附加图片、PDF 或笔记/代码附件
@@ -1575,7 +2635,7 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
                 <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wider text-sky-700">
                   KaTeX 公式实时预览
                 </div>
-                <MarkdownMath content={input} compact />
+                <MarkdownMath content={input} compact fontSizePx={chatFontSize} />
               </div>
             )}
 
@@ -1654,10 +2714,36 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
                     <span>修改上一条</span>
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setComposerHeight((h) =>
+                      h >= EXPANDED_AGENT_COMPOSER_HEIGHT - 16
+                        ? DEFAULT_AGENT_COMPOSER_HEIGHT
+                        : EXPANDED_AGENT_COMPOSER_HEIGHT,
+                    )
+                  }
+                  aria-label="切换 AI 导师输入框高度"
+                  title="一键拉高或恢复输入框高度（也可直接上下拖拽顶部边框）"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-sky-400 hover:bg-sky-50/60 hover:text-sky-800 transition-colors cursor-pointer"
+                >
+                  {composerHeight >= EXPANDED_AGENT_COMPOSER_HEIGHT - 16 ? (
+                    <>
+                      <Minimize2 className="h-3.5 w-3.5 text-sky-700" />
+                      <span>收起高度</span>
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="h-3.5 w-3.5 text-sky-700" />
+                      <span>拉高输入框</span>
+                    </>
+                  )}
+                </button>
               </div>
 
               <span className="text-[11px] text-slate-400">
-                支持 Ctrl+V 贴图、拖拽 PDF/笔记、$LaTeX$ 公式 · 空输入按 ↑ 改上一条
+                支持 Ctrl+V 贴图、拖拽 PDF/笔记、$LaTeX$ 公式 · 可上下拖拽调高输入框
               </span>
             </div>
 
@@ -1669,7 +2755,6 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
                 <textarea
                   ref={composerInputRef}
                   id="agent-composer-input"
-                  rows={2}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={handleKeyDown}
@@ -1680,12 +2765,13 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
                       void handleAddImageFiles(pastedImgs);
                     }
                   }}
+                  style={{ height: `${composerHeight}px`, fontSize: `${chatFontSize}px` }}
                   placeholder={
                     editingMessageId
                       ? '修改你的提问内容后按 Enter 重新发送（Shift+Enter 换行，Esc 取消修改）...'
                       : '告诉 AI 导师你想练哪章、排查哪道错题，或直接输入 $LaTeX$ 公式 / 粘贴手写推导图（Enter 发送，Shift+Enter 换行）...'
                   }
-                  className={`w-full rounded-md border px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none ${
+                  className={`w-full rounded-md border px-3 py-2 leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none resize-y ${
                     editingMessageId
                       ? 'border-amber-400 bg-amber-50/30 focus:border-amber-500'
                       : 'border-slate-300 bg-white focus:border-sky-600'
@@ -1744,7 +2830,43 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
                 </strong>{' '}
                 tokens
               </span>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <div
+                  data-testid="agent-chat-font-inline"
+                  className="inline-flex items-center rounded border border-slate-200 bg-slate-50/70 divide-x divide-slate-200 text-[11px]"
+                  title="调整对话区字号（双击恢复默认）"
+                >
+                  <button
+                    type="button"
+                    aria-label="减小对话区字号"
+                    disabled={chatFontSize <= MIN_TUTOR_FONT_SIZE}
+                    onClick={() =>
+                      setChatFontSize((s) => clampFontSizePx(s - 1, DEFAULT_AGENT_CHAT_FONT_SIZE))
+                    }
+                    className="px-1.5 py-0.5 font-semibold text-slate-600 hover:bg-sky-50 hover:text-sky-800 disabled:opacity-35 cursor-pointer"
+                  >
+                    A-
+                  </button>
+                  <button
+                    type="button"
+                    onDoubleClick={() => setChatFontSize(DEFAULT_AGENT_CHAT_FONT_SIZE)}
+                    title="对话字号（双击恢复 15px）"
+                    className="px-1.5 py-0.5 font-mono text-[10px] text-slate-500 tabular-nums cursor-pointer"
+                  >
+                    字号 {chatFontSize}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="增大对话区字号"
+                    disabled={chatFontSize >= MAX_TUTOR_FONT_SIZE}
+                    onClick={() =>
+                      setChatFontSize((s) => clampFontSizePx(s + 1, DEFAULT_AGENT_CHAT_FONT_SIZE))
+                    }
+                    className="px-1.5 py-0.5 font-semibold text-slate-600 hover:bg-sky-50 hover:text-sky-800 disabled:opacity-35 cursor-pointer"
+                  >
+                    A+
+                  </button>
+                </div>
                 <button
                   type="button"
                   disabled={!canManualCompact || isCompacting}
@@ -1766,45 +2888,55 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
           </div>
         </section>
 
-        {/* Right Sticky Memory & Context Compression Column (4 cols on desktop) */}
-        <div className="hidden lg:block lg:col-span-4 lg:sticky lg:top-[72px]">
-          <AgentMemoryPanel
-            memorySummary={activeSession.memorySummary}
-            budget={budget}
-            autoCompact={activeSession.autoCompact}
-            isCompacting={isCompacting}
-            canManualCompact={canManualCompact}
-            snapshot={globalSnapshot}
-            onToggleAutoCompact={() =>
-              updateSessionById(activeSession.id, (prev) => ({
-                ...prev,
-                autoCompact: !prev.autoCompact,
-              }))
-            }
-            onChangeCompactionRounds={(patch) =>
-              updateSessionById(activeSession.id, (prev) =>
-                updateSessionCompactionSettings(prev, patch),
-              )
-            }
-            onCompactNow={() => void handleManualCompact()}
-            onUpdateMemory={(next) =>
-              updateSessionById(activeSession.id, (prev) => ({
-                ...prev,
-                memorySummary: next,
-                updatedAt: Date.now(),
-              }))
-            }
-            onClearMemory={() =>
-              updateSessionById(activeSession.id, (prev) => ({
-                ...prev,
-                memorySummary: null,
-                summarizedThroughIndex: 0,
-                updatedAt: Date.now(),
-              }))
-            }
-            onQuickPrompt={(p) => void sendUserMessage(p)}
-          />
-        </div>
+        {/* Right Sticky Memory & Context Compression Column (4 cols on desktop, collapsible) */}
+        {!rightPanelCollapsed && (
+          <div
+            data-testid="agent-right-panel"
+            className="hidden lg:block lg:col-span-4 lg:sticky lg:top-[4.25rem]"
+          >
+            <AgentMemoryPanel
+              memorySummary={activeSession.memorySummary}
+              learnerProfile={learnerProfile}
+              budget={budget}
+              autoCompact={activeSession.autoCompact}
+              isCompacting={isCompacting}
+              isRunning={isRunning}
+              canManualCompact={canManualCompact}
+              snapshot={globalSnapshot}
+              onToggleAutoCompact={() =>
+                updateSessionById(activeSession.id, (prev) => ({
+                  ...prev,
+                  autoCompact: !prev.autoCompact,
+                }))
+              }
+              onChangeCompactionRounds={(patch) =>
+                updateSessionById(activeSession.id, (prev) =>
+                  updateSessionCompactionSettings(prev, patch),
+                )
+              }
+              onCompactNow={() => void handleManualCompact()}
+              onUpdateMemory={(next) =>
+                updateSessionById(activeSession.id, (prev) => ({
+                  ...prev,
+                  memorySummary: next,
+                  updatedAt: Date.now(),
+                }))
+              }
+              onClearMemory={() =>
+                updateSessionById(activeSession.id, (prev) => ({
+                  ...prev,
+                  memorySummary: null,
+                  summarizedThroughIndex: 0,
+                  updatedAt: Date.now(),
+                }))
+              }
+              onEvaluateLearnerProfile={() => void handleTriggerProfileEvaluation()}
+              onUpdateLearnerProfile={(next) => setLearnerProfile(next)}
+              onClearLearnerProfile={() => setLearnerProfile(null)}
+              onQuickPrompt={(p) => void sendUserMessage(p)}
+            />
+          </div>
+        )}
       </div>
 
       {/* Image Lightbox Modal */}

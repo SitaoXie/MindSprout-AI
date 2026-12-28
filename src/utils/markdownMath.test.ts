@@ -124,3 +124,36 @@ test('streaming unclosed $$\\begin{aligned} inserts newline so remark-math does 
   const normalized = normalizeMarkdownMath(partial);
   assert.ok(normalized.startsWith('$$\n\\begin{aligned}'));
 });
+
+test('GFM table cells with |a|, |x(t)|^2, D(p||q), D(p\\|q), H(Y|X), and bra-ket render cleanly without splitting columns', () => {
+  const ftTable = `| 性质 | 时域 | 频域 | 闭卷陷阱 |
+|---|---|---|---|
+| 时移 | $x(t - t_0)$ | $e^{-i2\\pi f t_0} X(f)$ | 因子模长为1 $\\Rightarrow$ 幅度谱不变 |
+| 尺度 | $x(at)$ | $\\dfrac{1}{|a|} X\\left(\\dfrac{f}{a}\\right)$ | 别漏绝对值 $|a|$；时域压缩 $\\Leftrightarrow$ 频域展宽 |
+| 能量守恒 | $\\int |x(t)|^2 dt$ | $\\int |X(f)|^2 df$ | 帕塞瓦尔定理 |
+| KL 散度 | $D(p||q)$ | $D(p\\|q) \\ge 0$ | 条件熵 $H(Y|X)$ 与范数 $\\|x\\|_2$ |
+| 采样与量子 | \`a|b\` 与 $|f - k f_s|$ | $|\\psi\\rangle, \\langle 0|1\\rangle = 0$ | 完整保留 4 列 |
+| 价格对照 | $5 | $10 | 货币不误判为公式 |`;
+
+  const html = renderToStaticMarkup(React.createElement(MarkdownMath, { content: ftTable }));
+  const visibleHtml = html.replace(/<annotation[^>]*>[\s\S]*?<\/annotation>/g, '');
+
+  // Zero KaTeX parse errors and zero raw leaked LaTeX fragments from broken table splits
+  assert.equal(html.includes('katex-error'), false, `Unexpected KaTeX error in table HTML`);
+  assert.equal(visibleHtml.includes('$\\dfrac{1}{'), false, 'Broken $\\dfrac{1}{ fragment must not appear');
+  assert.equal(visibleHtml.includes('$\\int'), false, 'Broken $\\int fragment must not appear');
+  assert.equal(visibleHtml.includes('^2dt$'), false, 'Broken ^2dt$ fragment must not appear');
+
+  // Verify every body row preserves its 4th column (nothing truncated by stray | splits)
+  assert.ok(visibleHtml.includes('时域压缩'), 'Scaling row 4th column must be preserved');
+  assert.ok(visibleHtml.includes('帕塞瓦尔定理'), 'Parseval row 4th column must be preserved');
+  assert.ok(visibleHtml.includes('条件熵'), 'KL row 4th column must be preserved');
+  assert.ok(visibleHtml.includes('完整保留 4 列'), 'Quantum/code row 4th column must be preserved');
+  assert.ok(visibleHtml.includes('货币不误判为公式'), 'Currency row 4th column must be preserved');
+  assert.ok(visibleHtml.includes('$5') && visibleHtml.includes('$10'), 'Currency amounts must remain intact');
+
+  // Count rendered <td> cells: 6 body rows * 4 columns = 24 cells
+  const tdCount = (html.match(/<td[\s>]/g) ?? []).length;
+  assert.equal(tdCount, 24, `Expected 24 table cells (6x4), got ${tdCount}`);
+});
+

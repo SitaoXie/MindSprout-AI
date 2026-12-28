@@ -10,6 +10,7 @@ interface MarkdownMathProps {
   className?: string;
   compact?: boolean;
   inline?: boolean;
+  fontSizePx?: number;
 }
 
 /**
@@ -17,19 +18,21 @@ interface MarkdownMathProps {
  * Supports inline $...$, display $$...$$ (including multi-line aligned blocks), GFM tables, blockquotes, and code blocks.
  */
 export const MarkdownMath: React.FC<MarkdownMathProps> = React.memo(
-  ({ content, className = '', compact = false, inline = false }) => {
+  ({ content, className = '', compact = false, inline = false, fontSizePx }) => {
     const normalized = normalizeMarkdownMath(content);
 
     const Wrapper = inline ? 'span' : 'div';
+    const hasCustomSize = typeof fontSizePx === 'number' && Number.isFinite(fontSizePx);
 
     return (
       <Wrapper
+        style={hasCustomSize ? { fontSize: `${fontSizePx}px` } : undefined}
         className={`markdown-math ${
           inline
             ? 'leading-snug'
             : compact
-              ? 'min-w-0 max-w-full break-words text-slate-800 text-[13.5px] leading-relaxed'
-              : 'min-w-0 max-w-full break-words text-slate-800 text-[15px] leading-[1.75]'
+              ? `min-w-0 max-w-full break-words text-slate-800 ${hasCustomSize ? '' : 'text-[13.5px]'} leading-relaxed`
+              : `min-w-0 max-w-full break-words text-slate-800 ${hasCustomSize ? '' : 'text-[15px]'} leading-[1.75]`
         } ${className}`}
       >
         <ReactMarkdown
@@ -37,13 +40,13 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = React.memo(
           rehypePlugins={[[rehypeKatex, { strict: false }]]}
           components={{
             h1: ({ children }) => (
-              <h1 className="font-editorial text-xl font-bold text-slate-900 mt-5 mb-2.5">{children}</h1>
+              <h1 className="font-editorial text-[1.32em] font-bold text-slate-900 mt-5 mb-2.5">{children}</h1>
             ),
             h2: ({ children }) => (
-              <h2 className="font-editorial text-lg font-bold text-slate-900 mt-5 mb-2">{children}</h2>
+              <h2 className="font-editorial text-[1.18em] font-bold text-slate-900 mt-5 mb-2">{children}</h2>
             ),
             h3: ({ children }) => (
-              <h3 className="text-[15px] font-semibold text-slate-900 mt-4 mb-2 tracking-tight">
+              <h3 className="text-[1.06em] font-semibold text-slate-900 mt-4 mb-2 tracking-tight">
                 {children}
               </h3>
             ),
@@ -59,7 +62,7 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = React.memo(
             li: ({ children }) => <li className="pl-0.5">{children}</li>,
             strong: ({ children }) => <strong className="font-semibold text-slate-950">{children}</strong>,
             blockquote: ({ children }) => (
-              <blockquote className="my-3 rounded-md border border-slate-200 bg-slate-50/90 px-3.5 py-2.5 text-slate-700 text-[14px]">
+              <blockquote className="my-3 rounded-md border border-slate-200 bg-slate-50/90 px-3.5 py-2.5 text-slate-700 text-[0.95em]">
                 {children}
               </blockquote>
             ),
@@ -68,7 +71,7 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = React.memo(
               if (isBlock) {
                 return (
                   <code
-                    className={`block overflow-x-auto rounded-md bg-slate-900 text-slate-100 p-3 text-xs font-mono my-2.5 ${codeClass ?? ''}`}
+                    className={`block overflow-x-auto rounded-md bg-slate-900 text-slate-100 p-3 text-[0.86em] font-mono my-2.5 ${codeClass ?? ''}`}
                     {...props}
                   >
                     {children}
@@ -86,7 +89,7 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = React.memo(
             },
             table: ({ children }) => (
               <div className="my-3 max-w-full overflow-x-auto rounded-md border border-slate-200">
-                <table className="min-w-full divide-y divide-slate-200 text-left text-[13.5px]">
+                <table className="min-w-full divide-y divide-slate-200 text-left text-[0.94em]">
                   {children}
                 </table>
               </div>

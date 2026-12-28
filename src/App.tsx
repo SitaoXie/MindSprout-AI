@@ -27,6 +27,7 @@ import type {
   ReviewReminderSettings,
   ThinkingEffort,
 } from './types/learning';
+import type { TeacherQuestion } from './types/teacherBank';
 import { BUILT_IN_CHAPTERS } from './data/chapters';
 import { mergeCurriculum } from './utils/curriculumLoader';
 import {
@@ -146,6 +147,10 @@ export default function App() {
   const [pendingAgentMission, setPendingAgentMission] = useState<{
     prompt: string;
     nonce: number;
+  } | null>(null);
+  const [activeTeacherQuestion, setActiveTeacherQuestion] = useState<{
+    question: TeacherQuestion;
+    draft?: string;
   } | null>(null);
 
   const lastNotifiedRef = useRef<number>(0);
@@ -273,6 +278,24 @@ export default function App() {
   );
 
   const activeContext: ActiveAIContext | null = useMemo(() => {
+    if (view === 'exams' && activeTeacherQuestion) {
+      const { question: q, draft } = activeTeacherQuestion;
+      return {
+        chapterId: `teacher-${q.chapterCode.toLowerCase()}`,
+        chapterCode: q.chapterCode,
+        unitId: q.id,
+        unitTitle: `老师题库 Q${q.number}`,
+        label: `老师题库 Q${q.number}（${q.chapterCode}）`,
+        content: [
+          `【老师 1044 精校题库 · Q${q.number}（${q.chapterCode}）】`,
+          `【完整原题】\n${q.prompt}`,
+          draft?.trim() ? `【我的作答草稿】\n${draft.trim()}` : '',
+          `【精校参考解答】\n${q.answer}`,
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+      };
+    }
     const ch = chapters.find((c) => c.id === activeChapterId);
     const u = ch?.units.find((unit) => unit.id === activeUnitId);
     if (!ch || !u) return null;
@@ -284,7 +307,7 @@ export default function App() {
       label: `${ch.code} · ${u.title}`,
       content: `${u.oneLiner}\n\n直觉：${u.intuition}\n\n核心内容：\n${u.formalContent}\n\n闭卷易错点：\n${u.boundaryTraps.join('\n')}`,
     };
-  }, [chapters, activeChapterId, activeUnitId]);
+  }, [view, activeTeacherQuestion, chapters, activeChapterId, activeUnitId]);
 
   const handleSelectUnit = (chapterId: string, unitId: string) => {
     setActiveChapterId(chapterId);
@@ -767,6 +790,7 @@ export default function App() {
             chapters={chapters}
             onAskAI={handleAskAI}
             onSendToAgentTutor={handleSendToAgentTutor}
+            onActiveTeacherQuestionChange={setActiveTeacherQuestion}
           />
         )}
 

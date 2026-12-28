@@ -231,6 +231,30 @@ test('memory compaction excludes compacted raw turns from model context and pres
   assert.equal(messagesToCompact.length, 6);
   assert.equal(nextSummarizedThroughIndex, 6);
 
+  // Also verify a 9-round (18-message) session with keepRecentRounds=6 keeps the latest 12 messages (6 rounds), not 1 round
+  const nineRoundSession: AgentSession = {
+    ...updateSessionCompactionSettings(createAgentSession('保留轮次测试'), {
+      thresholdRounds: 30,
+      keepRecentRounds: 6,
+    }),
+    messages: Array.from({ length: 18 }, (_, idx) => ({
+      id: `r-${idx}`,
+      role: idx % 2 === 0 ? 'user' : 'assistant',
+      content: `消息 ${idx}`,
+      timestamp: 1000 + idx,
+    })),
+  };
+  const nineRoundSlice = getCompactionSlice(nineRoundSession);
+  assert.equal(nineRoundSlice.messagesToCompact.length, 6);
+  assert.equal(nineRoundSession.messages.length - nineRoundSlice.nextSummarizedThroughIndex, 12);
+
+  // And when active messages <= keepRecentMessages, nothing is prematurely stripped down to 1 round
+  const shortSession: AgentSession = {
+    ...nineRoundSession,
+    messages: nineRoundSession.messages.slice(0, 10),
+  };
+  assert.equal(getCompactionSlice(shortSession).messagesToCompact.length, 0);
+
   const parsedSummary = parseAgentSummaryResponse(
     '```json\n{"coveredTopics":["U01 香农熵","U01 互信息"],"masteredPoints":["自信息量计算"],"weakPoints":["条件熵与互信息符号混淆"],"quizHistory":["[U01 答错] 互信息非负性"],"nextPlan":"出 U02 Kraft 不等式判定题","narrative":"已完成 U01 诊断，学生已掌握自信息量，需重点纠偏互信息概念。"}\n```',
     null,

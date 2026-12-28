@@ -3,13 +3,17 @@ import {
   ArrowDown,
   ArrowUpRight,
   Bot,
+  Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   FolderOpen,
   History,
   ImagePlus,
   Link2,
+  Maximize2,
   MessageSquarePlus,
+  Minimize2,
   Pencil,
   RotateCcw,
   Send,
@@ -65,6 +69,7 @@ import {
   findLastEditableUserMessageIndex,
   rewindMessagesBeforeUserTurn,
 } from '../utils/chatMessageEdit';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { MarkdownMath } from './MarkdownMath';
 
 export interface ActiveAIContext {
@@ -101,6 +106,28 @@ const QUICK_PROMPTS = [
   { label: '关键公式逐步推', text: '请用严谨的 LaTeX 一步步推导当前知识点的核心定理，标明每一步使用的不等式或前提条件。' },
   { label: '出一道边界变式题', text: '请围绕当前知识点的易错边界，为我现编 1 道中文检验题（先只出题，等我作答后再给解析）。' },
 ];
+
+const SIDEBAR_COMPOSER_HEIGHT_KEY = 'infosci_sidebar_composer_height_v1';
+const MIN_SIDEBAR_COMPOSER_HEIGHT = 56;
+const MAX_SIDEBAR_COMPOSER_HEIGHT = 280;
+const DEFAULT_SIDEBAR_COMPOSER_HEIGHT = 68;
+const EXPANDED_SIDEBAR_COMPOSER_HEIGHT = 180;
+
+function loadStoredSidebarComposerHeight(): number {
+  if (typeof window === 'undefined') return DEFAULT_SIDEBAR_COMPOSER_HEIGHT;
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_COMPOSER_HEIGHT_KEY);
+    if (!raw) return DEFAULT_SIDEBAR_COMPOSER_HEIGHT;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return DEFAULT_SIDEBAR_COMPOSER_HEIGHT;
+    return Math.min(
+      MAX_SIDEBAR_COMPOSER_HEIGHT,
+      Math.max(MIN_SIDEBAR_COMPOSER_HEIGHT, Math.round(parsed)),
+    );
+  } catch {
+    return DEFAULT_SIDEBAR_COMPOSER_HEIGHT;
+  }
+}
 
 /**
  * Paper-Workbench inspired Floating AI Bubble + Collapsible Right-Hand AI Sidebar.
@@ -160,8 +187,46 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const [composerHeight, setComposerHeight] = useState<number>(() =>
+    loadStoredSidebarComposerHeight(),
+  );
+  const [isResizingComposer, setIsResizingComposer] = useState(false);
   const [expandedThinkingIds, setExpandedThinkingIds] = useState<Record<string, boolean>>({});
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_COMPOSER_HEIGHT_KEY, String(composerHeight));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [composerHeight]);
+
+  const handleComposerResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startHeight = composerHeight;
+    setIsResizingComposer(true);
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      const delta = startY - moveEvent.clientY;
+      const next = Math.min(
+        MAX_SIDEBAR_COMPOSER_HEIGHT,
+        Math.max(MIN_SIDEBAR_COMPOSER_HEIGHT, Math.round(startHeight + delta)),
+      );
+      setComposerHeight(next);
+    };
+
+    const handleUp = () => {
+      setIsResizingComposer(false);
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+  };
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -377,6 +442,15 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
     }
   };
 
+  const handleCopyRawReply = async (messageId: string, rawContent: string) => {
+    const ok = await copyTextToClipboard(rawContent);
+    if (!ok) return;
+    setCopiedMessageId(messageId);
+    window.setTimeout(() => {
+      setCopiedMessageId((prev) => (prev === messageId ? null : prev));
+    }, 2000);
+  };
+
   const handleAddFiles = async (files: FileList | File[]) => {
     setImageWarning(null);
     const { attachments, warning } = await processImageFiles(files, attachedImages.length);
@@ -547,7 +621,7 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
     const styleMeta = getStyleMeta(styleId);
     const contextBlock =
       attachContext && activeContext
-        ? `\n\n【当前学习上下文：${activeContext.label}】\n${activeContext.content.slice(0, 2600)}`
+        ? `\n\n【当前学习上下文：${activeContext.label}】\n${activeContext.content.slice(0, 6000)}`
         : '';
 
     const historyPool = priorMessages.filter((m) => !m.isError && !m.id.startsWith('demo-')).slice(-8);
@@ -1290,7 +1364,7 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
                       )}
                     </div>
 
-                    {isUser && (
+                    {isUser ? (
                       <div className="mt-1 flex items-center gap-2 px-0.5">
                         {isBeingEdited ? (
                           <span className="text-[11px] font-medium text-amber-700">正在下方修改此条...</span>
@@ -1306,6 +1380,35 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
                           </button>
                         )}
                       </div>
+                    ) : (
+                      !msg.isStreaming &&
+                      msg.content.trim().length > 0 && (
+                        <div className="mt-1 flex items-center gap-2 px-0.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyRawReply(msg.id, msg.content)}
+                            aria-label="复制模型回复原文"
+                            title="复制渲染前的原始 Markdown 与 LaTeX 源码"
+                            className={`inline-flex items-center gap-1 text-[11px] transition-colors cursor-pointer ${
+                              copiedMessageId === msg.id
+                                ? 'font-medium text-emerald-700'
+                                : 'text-slate-400 hover:text-sky-700'
+                            }`}
+                          >
+                            {copiedMessageId === msg.id ? (
+                              <>
+                                <Check className="h-3 w-3" />
+                                <span>已复制原文</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3" />
+                                <span>复制原文</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )
                     )}
                   </div>
                 );
@@ -1341,10 +1444,33 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
               void handleAddFiles(e.dataTransfer.files);
             }
           }}
-          className={`border-t border-slate-200 bg-white p-3 space-y-2 transition-colors ${
+          className={`border-t border-slate-200 bg-white px-3 pb-3 pt-1.5 space-y-2 transition-colors ${
             isDragging ? 'bg-sky-50/70 ring-2 ring-inset ring-sky-400' : ''
           }`}
         >
+          {/* Top Vertical Drag-Resize Handle for Sidebar Composer Height */}
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="上下拖拽调整 AI 侧栏输入框高度"
+            aria-valuemin={MIN_SIDEBAR_COMPOSER_HEIGHT}
+            aria-valuemax={MAX_SIDEBAR_COMPOSER_HEIGHT}
+            aria-valuenow={composerHeight}
+            data-testid="sidebar-composer-resize-handle"
+            onPointerDown={handleComposerResizeStart}
+            onDoubleClick={() => setComposerHeight(DEFAULT_SIDEBAR_COMPOSER_HEIGHT)}
+            title="按住上下拖拽调整输入框高度（双击恢复默认）"
+            className="group -mx-3 -mt-1.5 flex h-3 cursor-row-resize items-center justify-center select-none touch-none"
+          >
+            <span
+              className={`h-1 w-10 rounded-full transition-colors ${
+                isResizingComposer
+                  ? 'bg-sky-600'
+                  : 'bg-slate-200 group-hover:bg-sky-400'
+              }`}
+            />
+          </div>
+
           <input
             ref={fileInputRef}
             type="file"
@@ -1418,6 +1544,31 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
                 <ImagePlus className="h-3 w-3 text-sky-700" />
                 传图{attachedImages.length > 0 ? ` (${attachedImages.length}/${MAX_IMAGE_ATTACHMENTS})` : ''}
               </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setComposerHeight((h) =>
+                    h >= EXPANDED_SIDEBAR_COMPOSER_HEIGHT - 16
+                      ? DEFAULT_SIDEBAR_COMPOSER_HEIGHT
+                      : EXPANDED_SIDEBAR_COMPOSER_HEIGHT,
+                  )
+                }
+                aria-label="切换侧栏输入框高度"
+                title="一键拉高或恢复侧栏输入框高度（也可直接上下拖拽顶部边框）"
+                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:border-sky-400 hover:text-sky-800 cursor-pointer"
+              >
+                {composerHeight >= EXPANDED_SIDEBAR_COMPOSER_HEIGHT - 16 ? (
+                  <>
+                    <Minimize2 className="h-3 w-3 text-sky-700" />
+                    <span>收起</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="h-3 w-3 text-sky-700" />
+                    <span>拉高</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
 
@@ -1448,7 +1599,6 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
           <div className="flex items-end gap-2">
             <textarea
               ref={composerInputRef}
-              rows={2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onPaste={(e) => {
@@ -1481,12 +1631,13 @@ export const AIBubbleSidebar: React.FC<AIBubbleSidebarProps> = ({
                   void sendMessage();
                 }
               }}
+              style={{ height: `${composerHeight}px` }}
               placeholder={
                 editingMessageId
                   ? '修改你的问题后按 Enter 重新发送（Esc 取消修改）...'
-                  : '输入问题、LaTeX 公式，或直接 Ctrl+V 粘贴题目/手写图（空输入按 ↑ 可修改上一条）...'
+                  : '输入问题、LaTeX 公式，或直接 Ctrl+V 粘贴题目/手写图（可拖拽上方边框调高输入框）...'
               }
-              className={`flex-1 resize-none rounded-md border px-3 py-2 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none ${
+              className={`flex-1 resize-y rounded-md border px-3 py-2 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none ${
                 editingMessageId
                   ? 'border-amber-400 bg-amber-50/30 focus:border-amber-500'
                   : 'border-slate-300 focus:border-sky-600'

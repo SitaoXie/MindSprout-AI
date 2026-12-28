@@ -5,6 +5,7 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  Compass,
   Edit3,
   Layers,
   Loader2,
@@ -14,9 +15,14 @@ import {
   Sigma,
   Sparkles,
   Target,
+  UserCheck,
   X,
 } from 'lucide-react';
-import type { AgentContextBudget, AgentMemorySummary } from '../types/agent';
+import type {
+  AgentContextBudget,
+  AgentLearnerProfile,
+  AgentMemorySummary,
+} from '../types/agent';
 import { MIN_COMPACT_ROUNDS } from '../utils/agentMemory';
 
 interface GlobalSnapshotStats {
@@ -32,9 +38,11 @@ interface GlobalSnapshotStats {
 
 interface AgentMemoryPanelProps {
   memorySummary: AgentMemorySummary | null;
+  learnerProfile: AgentLearnerProfile | null;
   budget: AgentContextBudget;
   autoCompact: boolean;
   isCompacting: boolean;
+  isRunning?: boolean;
   canManualCompact: boolean;
   snapshot: GlobalSnapshotStats;
   onToggleAutoCompact: () => void;
@@ -42,14 +50,19 @@ interface AgentMemoryPanelProps {
   onCompactNow: () => void;
   onUpdateMemory: (next: AgentMemorySummary) => void;
   onClearMemory: () => void;
+  onEvaluateLearnerProfile: () => void;
+  onUpdateLearnerProfile: (next: AgentLearnerProfile) => void;
+  onClearLearnerProfile: () => void;
   onQuickPrompt: (prompt: string) => void;
 }
 
 export const AgentMemoryPanel: React.FC<AgentMemoryPanelProps> = ({
   memorySummary,
+  learnerProfile,
   budget,
   autoCompact,
   isCompacting,
+  isRunning = false,
   canManualCompact,
   snapshot,
   onToggleAutoCompact,
@@ -57,6 +70,9 @@ export const AgentMemoryPanel: React.FC<AgentMemoryPanelProps> = ({
   onCompactNow,
   onUpdateMemory,
   onClearMemory,
+  onEvaluateLearnerProfile,
+  onUpdateLearnerProfile,
+  onClearLearnerProfile,
   onQuickPrompt,
 }) => {
   const [editing, setEditing] = useState(false);
@@ -64,6 +80,12 @@ export const AgentMemoryPanel: React.FC<AgentMemoryPanelProps> = ({
   const [draftNextPlan, setDraftNextPlan] = useState('');
   const [draftWeakText, setDraftWeakText] = useState('');
   const [draftMasteredText, setDraftMasteredText] = useState('');
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [draftProgressSummary, setDraftProgressSummary] = useState('');
+  const [draftKnownText, setDraftKnownText] = useState('');
+  const [draftProfileWeakText, setDraftProfileWeakText] = useState('');
+  const [draftUnlearnedText, setDraftUnlearnedText] = useState('');
+  const [draftRecsText, setDraftRecsText] = useState('');
   const [thresholdInput, setThresholdInput] = useState(String(budget.thresholdRounds));
   const [keepInput, setKeepInput] = useState(String(budget.keepRecentRounds));
 
@@ -132,6 +154,36 @@ export const AgentMemoryPanel: React.FC<AgentMemoryPanelProps> = ({
     setEditing(false);
   };
 
+  const startEditingProfile = () => {
+    setDraftProgressSummary(learnerProfile?.progressSummary ?? '');
+    setDraftKnownText((learnerProfile?.knownPoints ?? []).join('\n'));
+    setDraftProfileWeakText((learnerProfile?.weakPoints ?? []).join('\n'));
+    setDraftUnlearnedText((learnerProfile?.unlearnedPoints ?? []).join('\n'));
+    setDraftRecsText((learnerProfile?.studyRecommendations ?? []).join('\n'));
+    setEditingProfile(true);
+  };
+
+  const handleSaveProfileEdit = () => {
+    const parseLines = (raw: string) =>
+      raw
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+
+    const next: AgentLearnerProfile = {
+      progressSummary: draftProgressSummary.trim() || '手动维护的跨会话学习进度评估。',
+      knownPoints: parseLines(draftKnownText),
+      weakPoints: parseLines(draftProfileWeakText),
+      unlearnedPoints: parseLines(draftUnlearnedText),
+      studyRecommendations: parseLines(draftRecsText),
+      updatedAt: Date.now(),
+      version: (learnerProfile?.version ?? 0) + 1,
+      source: 'manual',
+    };
+    onUpdateLearnerProfile(next);
+    setEditingProfile(false);
+  };
+
   const usageBarColor =
     budget.usagePct >= 90
       ? 'bg-amber-600'
@@ -144,6 +196,246 @@ export const AgentMemoryPanel: React.FC<AgentMemoryPanelProps> = ({
       aria-label="长期教学记忆与上下文压缩面板"
       className="space-y-4"
     >
+      {/* Card 0: Cross-Session Long-Term Learner Profile Memory */}
+      <section
+        data-testid="agent-learner-profile-card"
+        className="rounded-lg border border-slate-200 bg-white p-4 space-y-3"
+      >
+        <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
+          <div>
+            <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+              <UserCheck className="h-4 w-4 text-sky-700" />
+              <span>长期学情画像记忆（跨会话）</span>
+            </h3>
+            {learnerProfile ? (
+              <div className="mt-0.5 text-[11px] text-slate-500 font-mono">
+                v{learnerProfile.version} ·{' '}
+                {learnerProfile.source === 'agent'
+                  ? 'AI 导师评估'
+                  : learnerProfile.source === 'manual'
+                    ? '手动校准'
+                    : '本地诊断'}
+              </div>
+            ) : (
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                跨会话持久记住进度、已知、薄弱与未学内容
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              disabled={isRunning}
+              onClick={onEvaluateLearnerProfile}
+              aria-label="评估学情并更新长期画像记忆"
+              className="inline-flex items-center gap-1 rounded border border-sky-200 bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-40 transition-colors cursor-pointer"
+              title="让 AI 导师全面评估你的学习进度、薄弱点、未学点与已知内容，并写入长期记忆"
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>AI 评估更新</span>
+            </button>
+            {!editingProfile && (
+              <button
+                type="button"
+                aria-label="编辑长期学情画像"
+                onClick={startEditingProfile}
+                className="rounded border border-slate-200 bg-white p-1.5 text-slate-600 hover:border-sky-400 hover:text-sky-700 transition-colors cursor-pointer"
+                title="手动编辑长期学情画像"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {learnerProfile && !editingProfile && (
+              <button
+                type="button"
+                aria-label="清空长期学情画像"
+                onClick={onClearLearnerProfile}
+                className="rounded border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-rose-300 hover:text-rose-700 transition-colors cursor-pointer"
+                title="清空跨会话长期学情画像"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {editingProfile ? (
+          <div className="space-y-2.5 text-xs">
+            <div>
+              <label htmlFor="profile-progress" className="block font-semibold text-slate-700 mb-1">
+                学习进度评估
+              </label>
+              <textarea
+                id="profile-progress"
+                rows={2}
+                value={draftProgressSummary}
+                onChange={(e) => setDraftProgressSummary(e.target.value)}
+                className="w-full rounded-md border border-slate-300 bg-white p-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="profile-known" className="block font-semibold text-slate-700 mb-1">
+                已知 / 已掌握内容（每行一条）
+              </label>
+              <textarea
+                id="profile-known"
+                rows={2}
+                value={draftKnownText}
+                onChange={(e) => setDraftKnownText(e.target.value)}
+                className="w-full rounded-md border border-slate-300 bg-white p-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="profile-weak" className="block font-semibold text-slate-700 mb-1">
+                薄弱点与易错坑（每行一条）
+              </label>
+              <textarea
+                id="profile-weak"
+                rows={2}
+                value={draftProfileWeakText}
+                onChange={(e) => setDraftProfileWeakText(e.target.value)}
+                className="w-full rounded-md border border-slate-300 bg-white p-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="profile-unlearned" className="block font-semibold text-slate-700 mb-1">
+                尚未学习 / 知识盲区（每行一条）
+              </label>
+              <textarea
+                id="profile-unlearned"
+                rows={2}
+                value={draftUnlearnedText}
+                onChange={(e) => setDraftUnlearnedText(e.target.value)}
+                className="w-full rounded-md border border-slate-300 bg-white p-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="profile-recs" className="block font-semibold text-slate-700 mb-1">
+                下一阶段建议（每行一条）
+              </label>
+              <textarea
+                id="profile-recs"
+                rows={2}
+                value={draftRecsText}
+                onChange={(e) => setDraftRecsText(e.target.value)}
+                className="w-full rounded-md border border-slate-300 bg-white p-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditingProfile(false)}
+                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveProfileEdit}
+                className="inline-flex items-center gap-1 rounded bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-800 cursor-pointer"
+              >
+                <Check className="h-3 w-3" />
+                保存画像
+              </button>
+            </div>
+          </div>
+        ) : !learnerProfile ? (
+          <div className="rounded-md border border-dashed border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-500 space-y-2 leading-relaxed">
+            <p>
+              AI 导师可综合你的章节进度、错题本、公式串记、老师题库与对话表现，将<strong>学习进度、已知内容、薄弱点与未学点</strong>写入跨会话长期记忆，新建对话也不会忘记。
+            </p>
+            <button
+              type="button"
+              disabled={isRunning}
+              onClick={onEvaluateLearnerProfile}
+              className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-40 transition-colors cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>立即评估并生成长期画像</span>
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2.5 text-xs">
+            <p className="rounded-md border border-sky-200 bg-sky-50/60 px-3 py-2 text-slate-800 leading-relaxed">
+              {learnerProfile.progressSummary}
+            </p>
+
+            {learnerProfile.knownPoints.length > 0 && (
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>已知 / 已掌握（{learnerProfile.knownPoints.length}）</span>
+                </div>
+                <ul className="space-y-1 text-slate-700">
+                  {learnerProfile.knownPoints.slice(0, 4).map((pt, i) => (
+                    <li
+                      key={i}
+                      className="leading-snug pl-3 relative before:content-['·'] before:absolute before:left-0 before:font-bold before:text-emerald-600"
+                    >
+                      {pt}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {learnerProfile.weakPoints.length > 0 && (
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold text-rose-700">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  <span>薄弱点与易错坑（{learnerProfile.weakPoints.length}）</span>
+                </div>
+                <ul className="space-y-1 text-slate-700">
+                  {learnerProfile.weakPoints.slice(0, 4).map((pt, i) => (
+                    <li
+                      key={i}
+                      className="leading-snug pl-3 relative before:content-['·'] before:absolute before:left-0 before:font-bold before:text-rose-600"
+                    >
+                      {pt}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {learnerProfile.unlearnedPoints.length > 0 && (
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold text-slate-700">
+                  <Compass className="h-3.5 w-3.5 text-amber-700" />
+                  <span>尚未学习 / 盲区（{learnerProfile.unlearnedPoints.length}）</span>
+                </div>
+                <ul className="space-y-1 text-slate-600">
+                  {learnerProfile.unlearnedPoints.slice(0, 4).map((pt, i) => (
+                    <li
+                      key={i}
+                      className="leading-snug pl-3 relative before:content-['·'] before:absolute before:left-0 before:font-bold before:text-amber-600"
+                    >
+                      {pt}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {learnerProfile.studyRecommendations.length > 0 && (
+              <div className="rounded-md border border-slate-200 bg-slate-50/70 px-3 py-2 space-y-1">
+                <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                  <Target className="h-3 w-3 text-sky-700" />
+                  <span>下一阶段建议</span>
+                </div>
+                <ul className="space-y-0.5 text-slate-800 leading-snug">
+                  {learnerProfile.studyRecommendations.slice(0, 3).map((rec, i) => (
+                    <li key={i}>{i + 1}. {rec}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
       {/* Card 1: Context Window Budget & Compaction Controls */}
       <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -325,6 +617,11 @@ export const AgentMemoryPanel: React.FC<AgentMemoryPanelProps> = ({
             type="button"
             disabled={isCompacting || !canManualCompact}
             onClick={onCompactNow}
+            title={
+              canManualCompact
+                ? `立即压缩更早轨迹，并按设定保留最近 ${budget.keepRecentRounds} 轮原文`
+                : `当前未压缩轨迹未超过「保留最近 ${budget.keepRecentRounds} 轮」，可调小保留轮次后再压缩`
+            }
             className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
           >
             {isCompacting ? (
@@ -457,7 +754,9 @@ export const AgentMemoryPanel: React.FC<AgentMemoryPanelProps> = ({
           </div>
         ) : !memorySummary ? (
           <div className="rounded-md border border-dashed border-slate-200 bg-slate-50/60 p-3.5 text-xs text-slate-500 leading-relaxed">
-            尚未生成长期记忆摘要。对话进行 2 轮以上后可点击上方「立即总结压缩」，或在达到{' '}
+            尚未生成长期记忆摘要。未压缩轨迹超过「保留最近{' '}
+            <span className="font-mono font-semibold text-slate-700">{budget.keepRecentRounds}</span>{' '}
+            轮」后可点击上方「立即总结压缩」（会严格保留最近 {budget.keepRecentRounds} 轮原文），或在达到{' '}
             <span className="font-mono font-semibold text-slate-700">{budget.thresholdRounds}</span>{' '}
             轮时自动压缩，此处将沉淀你的掌握地图、薄弱易错点与后续教学计划。
           </div>

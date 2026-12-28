@@ -176,8 +176,10 @@ async function startServer() {
     res.status(200).json({ ok: true });
   });
 
-  const isProd = process.env.NODE_ENV === 'production';
   const distDir = path.resolve(__dirname, 'dist');
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    (Boolean(process.env.K_SERVICE) && fs.existsSync(distDir));
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');

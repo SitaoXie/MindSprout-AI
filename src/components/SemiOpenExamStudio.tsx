@@ -39,11 +39,15 @@ import { FormulaSideSheet } from './FormulaSideSheet';
 import { MarkdownMath } from './MarkdownMath';
 import { TeacherQuestionBankStudio } from './TeacherQuestionBankStudio';
 import { TEACHER_QUESTIONS } from '../utils/teacherBank';
+import type { TeacherQuestion } from '../types/teacherBank';
 
 interface SemiOpenExamStudioProps {
   chapters: Chapter[];
   onAskAI: (prompt: string, contextLabel: string) => void;
   onSendToAgentTutor?: (missionPrompt: string) => void;
+  onActiveTeacherQuestionChange?: (
+    active: { question: TeacherQuestion; draft?: string } | null,
+  ) => void;
 }
 
 const QUESTION_TYPE_LABEL: Record<ExamQuestion['type'], string> = {
@@ -56,6 +60,7 @@ export const SemiOpenExamStudio: React.FC<SemiOpenExamStudioProps> = ({
   chapters,
   onAskAI,
   onSendToAgentTutor,
+  onActiveTeacherQuestionChange,
 }) => {
   const [hubTab, setHubTab] = useState<'papers' | 'teacher-bank'>('papers');
   const [records, setRecords] = useState<Record<string, ExamPaperRecord>>(() =>
@@ -316,6 +321,7 @@ export const SemiOpenExamStudio: React.FC<SemiOpenExamStudioProps> = ({
           <TeacherQuestionBankStudio
             onAskAI={onAskAI}
             onSendToAgentTutor={onSendToAgentTutor}
+            onActiveTeacherQuestionChange={onActiveTeacherQuestionChange}
           />
         ) : (
           <>

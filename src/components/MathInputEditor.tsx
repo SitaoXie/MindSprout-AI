@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Eye, EyeOff, ImagePlus, X } from 'lucide-react';
+import { Eye, EyeOff, ImagePlus, Maximize2, Minimize2, X } from 'lucide-react';
 import type { ImageAttachment } from '../types/learning';
 import {
   extractClipboardImageFiles,
@@ -48,10 +48,34 @@ export const MathInputEditor: React.FC<MathInputEditorProps> = ({
   id,
   defaultPreview = true,
 }) => {
+  const defaultHeight = Math.max(96, rows * 24 + 24);
   const [showPreview, setShowPreview] = useState(defaultPreview);
+  const [editorHeight, setEditorHeight] = useState<number>(defaultHeight);
   const [imageWarning, setImageWarning] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isExpandedHeight = editorHeight >= 240;
+
+  const handleToggleHeight = () => {
+    setEditorHeight((prev) => (prev >= 240 ? defaultHeight : Math.max(280, defaultHeight + 140)));
+  };
+
+  const handleStartHeightDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startHeight = textareaRef.current?.getBoundingClientRect().height ?? editorHeight;
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.max(88, Math.min(560, Math.round(startHeight + (ev.clientY - startY))));
+      setEditorHeight(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
 
   const insertSnippet = (snippet: string) => {
     const el = textareaRef.current;
@@ -132,6 +156,21 @@ export const MathInputEditor: React.FC<MathInputEditorProps> = ({
 
           <button
             type="button"
+            onClick={handleToggleHeight}
+            aria-label={isExpandedHeight ? '收起答题框高度' : '拉高答题框'}
+            title={isExpandedHeight ? '恢复默认答题框高度' : '一键拉高答题框，方便写长推导'}
+            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 transition-colors cursor-pointer"
+          >
+            {isExpandedHeight ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
+            <span>{isExpandedHeight ? '收起高度' : '拉高答题框'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowPreview((v) => !v)}
             className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 transition-colors cursor-pointer"
           >
@@ -157,10 +196,14 @@ export const MathInputEditor: React.FC<MathInputEditorProps> = ({
             }
           }}
           placeholder={placeholder}
-          className="w-full resize-y bg-white p-3 font-mono text-[13px] leading-relaxed text-slate-800 placeholder:text-slate-400 focus:outline-none"
+          style={{ height: `${editorHeight}px` }}
+          className="w-full min-h-[88px] max-h-[560px] resize-y bg-white p-3 font-mono text-[13px] leading-relaxed text-slate-800 placeholder:text-slate-400 focus:outline-none"
         />
         {showPreview && (
-          <div className="min-h-[110px] max-h-[280px] overflow-y-auto bg-slate-50/40 p-3">
+          <div
+            style={{ minHeight: `${editorHeight}px`, maxHeight: `${Math.max(280, editorHeight + 40)}px` }}
+            className="overflow-y-auto bg-slate-50/40 p-3"
+          >
             <div className="mb-1 text-[11px] font-medium uppercase tracking-wider text-slate-400">
               KaTeX 渲染预览
             </div>
@@ -174,6 +217,19 @@ export const MathInputEditor: React.FC<MathInputEditorProps> = ({
             )}
           </div>
         )}
+      </div>
+
+      {/* Bottom vertical drag-resize handle for smooth height adjustment */}
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="上下拖拽调整答题框高度"
+        data-testid="math-editor-resize-handle"
+        onPointerDown={handleStartHeightDrag}
+        title="按住上下拖拽调整答题框高度"
+        className="flex h-2.5 w-full items-center justify-center border-t border-slate-100 bg-slate-50/70 hover:bg-sky-50/80 cursor-ns-resize select-none transition-colors group"
+      >
+        <span className="h-0.5 w-10 rounded-full bg-slate-300 group-hover:bg-sky-500 transition-colors" />
       </div>
 
       {onImagesChange && (images.length > 0 || imageWarning) && (

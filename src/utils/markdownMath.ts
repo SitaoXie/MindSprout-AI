@@ -435,6 +435,239 @@ function wrapBareMathEnvironments(prose: string): string {
     .join('');
 }
 
+const TABLE_SEPARATOR_ROW_RE = /^\|?[\s]*:?-{1,}:?[\s]*(?:\|[\s]*:?-{1,}:?[\s]*)+\|?$/;
+
+function stripLeadingBlockquote(line: string): string {
+  return line.replace(/^[ \t]*(?:>[ \t]?)+/, '');
+}
+
+function isPotentialTableLine(line: string): boolean {
+  const trimmed = stripLeadingBlockquote(line).trim();
+  if (!trimmed || !trimmed.includes('|')) return false;
+  return true;
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  const trimmed = stripLeadingBlockquote(line).trim();
+  return TABLE_SEPARATOR_ROW_RE.test(trimmed);
+}
+
+/**
+ * Replaces vertical bar characters inside a LaTeX math expression on a GFM table row
+ * so remark-gfm never splits the table cell on `|` and never strips `\` from `\|`.
+ */
+function sanitizeMathPipesForTable(mathBody: string): string {
+  let out = '';
+  let i = 0;
+  const len = mathBody.length;
+
+  while (i < len) {
+    // Preserve literal column dividers inside `\begin{array}{c|c}` by escaping as `\|`
+    // (GFM unescapes `\|` back to `|` before KaTeX parses the array preamble).
+    if (mathBody.startsWith('\\begin{array}', i)) {
+      out += '\\begin{array}';
+      i += '\\begin{array}'.length;
+      while (i < len && (mathBody[i] === ' ' || mathBody[i] === '\t')) {
+        out += mathBody[i];
+        i += 1;
+      }
+      if (i < len && mathBody[i] === '{') {
+        let depth = 0;
+        while (i < len) {
+          const ch = mathBody[i];
+          if (ch === '{') depth += 1;
+          else if (ch === '}') depth -= 1;
+          if (ch === '|' && !isEscaped(mathBody, i)) {
+            out += '\\|';
+          } else {
+            out += ch;
+          }
+          i += 1;
+          if (depth === 0) break;
+        }
+      }
+      continue;
+    }
+
+    // `\|` (LaTeX norm double bar) -> `\Vert` (with trailing space if followed by a letter)
+    if (mathBody[i] === '\\' && mathBody[i + 1] === '|' && !isEscaped(mathBody, i)) {
+      const nextCh = mathBody[i + 2] ?? '';
+      out += /[A-Za-z]/.test(nextCh) ? '\\Vert ' : '\\Vert';
+      i += 2;
+      continue;
+    }
+
+    // `||` (double vertical bar, e.g. D(p||q)) -> `\Vert`
+    if (mathBody[i] === '|' && mathBody[i + 1] === '|' && !isEscaped(mathBody, i)) {
+      const nextCh = mathBody[i + 2] ?? '';
+      out += /[A-Za-z]/.test(nextCh) ? '\\Vert ' : '\\Vert';
+      i += 2;
+      continue;
+    }
+
+    // Single unescaped `|` (e.g. |a|, |x(t)|^2, H(Y|X), \left|...\right|) -> `\vert`
+    if (mathBody[i] === '|' && !isEscaped(mathBody, i)) {
+      const nextCh = mathBody[i + 1] ?? '';
+      out += /[A-Za-z]/.test(nextCh) ? '\\vert ' : '\\vert';
+      i += 1;
+      continue;
+    }
+
+    out += mathBody[i];
+    i += 1;
+  }
+
+  return out;
+}
+
+/**
+ * Rewrite inline `$...$` spans on a single GFM table row while preserving inline backtick code spans.
+ */
+function escapePipesInTableRowLine(line: string): string {
+  if (!line.includes('$') || !line.includes('|')) return line;
+
+  let out = '';
+  let i = 0;
+  const len = line.length;
+
+  while (i < len) {
+    // Escape unescaped `|` inside inline code spans on GFM table rows (GFM unescapes `\|` back to `|`)
+    if (line[i] === '`') {
+      let tickCount = 0;
+      while (i + tickCount < len && line[i + tickCount] === '`') {
+        tickCount += 1;
+      }
+      const closer = '`'.repeat(tickCount);
+      let searchIdx = i + tickCount;
+      let foundEnd = -1;
+      while (searchIdx < len) {
+        const hit = line.indexOf(closer, searchIdx);
+        if (hit === -1) break;
+        const beforeOk = hit === 0 || line[hit - 1] !== '`';
+        const afterOk = hit + tickCount >= len || line[hit + tickCount] !== '`';
+        if (beforeOk && afterOk) {
+          foundEnd = hit + tickCount;
+          break;
+        }
+        searchIdx = hit + tickCount;
+      }
+      if (foundEnd !== -1) {
+        const codeSpan = line.slice(i, foundEnd);
+        out += codeSpan.includes('|')
+          ? codeSpan.replace(/(?<!\\)\|/g, '\\|')
+          : codeSpan;
+        i = foundEnd;
+        continue;
+      }
+      out += line.slice(i, i + tickCount);
+      i += tickCount;
+      continue;
+    }
+
+    // Match inline `$ ... $` (single dollar, not `$$`)
+    if (line[i] === '$' && line[i + 1] !== '$' && !isEscaped(line, i)) {
+      let j = i + 1;
+      let closeIdx = -1;
+      while (j < len) {
+        if (line[j] === '`') {
+          // Do not cross an inline code span when hunting for closing `$`
+          break;
+        }
+        if (line[j] === '$' && !isEscaped(line, j)) {
+          // Avoid matching `$$` or currency like `$5 | $10` where closing `$` precedes a digit
+          const nextCh = line[j + 1] ?? '';
+          if (nextCh !== '$' && !/[0-9]/.test(nextCh)) {
+            closeIdx = j;
+            break;
+          }
+        }
+        j += 1;
+      }
+
+      if (closeIdx > i + 1) {
+        const inner = line.slice(i + 1, closeIdx);
+        if (inner.includes('|')) {
+          out += `$${sanitizeMathPipesForTable(inner)}$`;
+        } else {
+          out += line.slice(i, closeIdx + 1);
+        }
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+
+    out += line[i];
+    i += 1;
+  }
+
+  return out;
+}
+
+/**
+ * Escapes `|` / `||` / `\|` inside math spans within GFM Markdown table rows
+ * while leaving fenced code blocks and non-table prose completely untouched.
+ */
+function escapePipesInsideTableMath(doc: string): string {
+  if (!doc.includes('|') || !doc.includes('$')) return doc;
+
+  const lines = doc.split('\n');
+  const inFence = new Array<boolean>(lines.length).fill(false);
+
+  // Track fenced code blocks line-by-line
+  let activeFenceChar = '';
+  let activeFenceLen = 0;
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const stripped = stripLeadingBlockquote(lines[idx]).trimStart();
+    if (!activeFenceChar) {
+      const openMatch = stripped.match(/^(`{3,}|~{3,})/);
+      if (openMatch) {
+        activeFenceChar = openMatch[1][0];
+        activeFenceLen = openMatch[1].length;
+        inFence[idx] = true;
+      }
+    } else {
+      inFence[idx] = true;
+      if (
+        stripped.startsWith(activeFenceChar.repeat(activeFenceLen)) &&
+        new RegExp(`^${activeFenceChar}{${activeFenceLen},}[ \\t]*$`).test(stripped)
+      ) {
+        activeFenceChar = '';
+        activeFenceLen = 0;
+      }
+    }
+  }
+
+  // Mark lines belonging to a GFM table block (header + separator + body rows)
+  const isTableDataRow = new Array<boolean>(lines.length).fill(false);
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    if (inFence[idx]) continue;
+    if (isTableSeparatorLine(lines[idx])) {
+      if (idx > 0 && !inFence[idx - 1] && isPotentialTableLine(lines[idx - 1])) {
+        isTableDataRow[idx - 1] = true;
+      }
+      let r = idx + 1;
+      while (r < lines.length && !inFence[r] && isPotentialTableLine(lines[r])) {
+        if (!isTableSeparatorLine(lines[r])) {
+          isTableDataRow[r] = true;
+        }
+        r += 1;
+      }
+    }
+  }
+
+  let changed = false;
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    if (!isTableDataRow[idx]) continue;
+    const rewritten = escapePipesInTableRowLine(lines[idx]);
+    if (rewritten !== lines[idx]) {
+      lines[idx] = rewritten;
+      changed = true;
+    }
+  }
+
+  return changed ? lines.join('\n') : doc;
+}
+
 /**
  * Normalize full Markdown + LaTeX document before passing to ReactMarkdown + remarkMath + rehypeKatex.
  */
@@ -443,7 +676,7 @@ export function normalizeMarkdownMath(content: string): string {
   const unifiedNewlines = content.replace(/\r\n?/g, '\n');
   const segments = splitProtectedCodeSegments(unifiedNewlines);
 
-  return segments
+  const normalized = segments
     .map((seg) => {
       if (seg.type === 'code') return seg.text;
       let processed = normalizeBracketAndParenMath(seg.text);
@@ -452,4 +685,6 @@ export function normalizeMarkdownMath(content: string): string {
       return processed;
     })
     .join('');
+
+  return escapePipesInsideTableMath(normalized);
 }
