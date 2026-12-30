@@ -253,11 +253,11 @@ describe('Agent tool chain integration, legacy v4 migration & offline demos', ()
     assert.ok(outcomes[4].emittedAnnotatedImage && outcomes[4].trace.ok);
   });
 
-  it('auto-upgrades v3 legacy sessions to v4 and tags uploaded images in prompt messages', () => {
-    assert.equal(CURRENT_AGENT_CAPABILITIES_VERSION, 4);
+  it('auto-upgrades legacy sessions to v5, injects worked-example directive, and tags uploaded images in prompt messages', () => {
+    assert.equal(CURRENT_AGENT_CAPABILITIES_VERSION, 5);
     const legacy = {
       ...createAgentSession('老对话'),
-      capabilitiesVersion: 3,
+      capabilitiesVersion: 4,
       pendingCapabilitySync: false,
       messages: [
         {
@@ -275,7 +275,7 @@ describe('Agent tool chain integration, legacy v4 migration & offline demos', ()
 
     const { session, migrated } = migrateAgentSession(legacy);
     assert.equal(migrated, true);
-    assert.equal(session.capabilitiesVersion, 4);
+    assert.equal(session.capabilitiesVersion, 5);
     assert.equal(session.pendingCapabilitySync, true);
 
     const promptMsgs = buildAgentModelMessages(session);
@@ -285,6 +285,14 @@ describe('Agent tool chain integration, legacy v4 migration & offline demos', ()
     assert.ok(systemPrompt.includes('interactive_widget'));
     assert.ok(systemPrompt.includes('render_diagram'));
     assert.ok(systemPrompt.includes('annotate_image'));
+    assert.ok(
+      systemPrompt.includes('首次讲解必须用带完整答案的示范例题（Worked Example）'),
+      'System prompt must instruct AI tutor to use worked examples with full answers on first explanation',
+    );
+    assert.ok(
+      promptMsgs.some((m) => m.content.includes('带完整分步推导与最终标准答案的示范例题（Worked Example）')),
+      'Legacy v4->v5 upgrade directive must carry the worked-example rule into existing sessions',
+    );
     assert.ok(
       promptMsgs.some((m) => m.content.includes('#1 (id="img-9"')),
       'Uploaded user images must be indexed for vision annotate_image',

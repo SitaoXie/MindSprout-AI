@@ -645,7 +645,7 @@ export async function fetchAvailableModels(
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12_000);
+  const timeout = setTimeout(() => controller.abort(), 20_000);
   const mode = config.connectionMode ?? 'direct-first';
 
   try {

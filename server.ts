@@ -10,12 +10,16 @@ const __dirname = path.dirname(__filename);
 
 const ALLOWED_FORWARD_HEADERS = new Set([
   'accept',
+  'anthropic-beta',
   'anthropic-version',
   'authorization',
   'content-type',
   'x-api-key',
   'x-goog-api-key',
 ]);
+
+const PROXY_IDLE_TIMEOUT_MS = 300_000; // 5 minutes waiting for upstream headers or between stream chunks
+const PROXY_MAX_TOTAL_TIMEOUT_MS = 900_000; // 15 minutes total hard ceiling for long reasoning streams
 
 async function resolveAndVerifyPublicHost(hostname: string): Promise<{ ok: boolean; reason?: string }> {
   try {
@@ -44,7 +48,7 @@ async function resolveAndVerifyPublicHost(hostname: string): Promise<{ ok: boole
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '15mb' }));
+  app.use(express.json({ limit: '30mb' }));
 
   // Same-origin CORS-safe AI relay for public third-party APIs that lack CORS headers
   app.post('/api/ai-proxy', async (req, res) => {
@@ -108,7 +112,14 @@ async function startServer() {
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 120_000);
+    let idleTimeout: ReturnType<typeof setTimeout> | null = null;
+    const resetIdleTimeout = () => {
+      if (idleTimeout) clearTimeout(idleTimeout);
+      idleTimeout = setTimeout(() => controller.abort(), PROXY_IDLE_TIMEOUT_MS);
+    };
+    resetIdleTimeout();
+    const totalTimeout = setTimeout(() => controller.abort(), PROXY_MAX_TOTAL_TIMEOUT_MS);
+
     res.on('close', () => {
       if (!res.writableEnded) {
         controller.abort();
@@ -129,12 +140,16 @@ async function startServer() {
         signal: controller.signal,
       });
 
+      resetIdleTimeout();
+      req.setTimeout(0);
+      res.setTimeout(0);
       res.status(upstream.status);
       const upstreamContentType = upstream.headers.get('content-type');
       if (upstreamContentType) {
         res.setHeader('Content-Type', upstreamContentType);
       }
       res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('X-Accel-Buffering', 'no');
       res.setHeader('X-Proxy-Transport', 'same-origin-relay');
 
       if (!upstream.body) {
@@ -151,6 +166,7 @@ async function startServer() {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        resetIdleTimeout();
         if (value) {
           res.write(Buffer.from(value));
         }
@@ -168,7 +184,8 @@ async function startServer() {
         res.end();
       }
     } finally {
-      clearTimeout(timeout);
+      if (idleTimeout) clearTimeout(idleTimeout);
+      clearTimeout(totalTimeout);
     }
   });
 
@@ -202,9 +219,13 @@ async function startServer() {
   }
 
   const port = Number(process.env.PORT || 3000);
-  app.listen(port, '0.0.0.0', () => {
+  const server = app.listen(port, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${port}`);
   });
+  // Prevent Node's default 300s requestTimeout from cutting off long streaming AI responses
+  server.requestTimeout = 0;
+  server.headersTimeout = 310_000;
+  server.keepAliveTimeout = 65_000;
 }
 
 startServer().catch((err) => {

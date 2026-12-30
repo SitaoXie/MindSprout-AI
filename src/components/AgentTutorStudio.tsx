@@ -1180,7 +1180,7 @@ export const AgentTutorStudio: React.FC<AgentTutorStudioProps> = ({
         });
         intraTurnMessages.push({
           role: 'user',
-          content: `${roundToolResults.join('\n\n')}\n\n请基于以上工具返回的真实数据继续教学。如果已调用 create_practice_quiz 或 pick_teacher_question，请用简洁中文引导作答且不要剧透答案。`,
+          content: `${roundToolResults.join('\n\n')}\n\n请基于以上工具返回的真实数据继续教学。如果本轮是巩固测验（已调用 create_practice_quiz 或 pick_teacher_question），请用简洁中文引导作答且不要剧透答案；若学生正在首次学习某新知识点/新题型，请先给出带完整分步解答与最终标准答案的示范例题讲透。`,
         });
 
         if (round === MAX_TOOL_ROUNDS) {

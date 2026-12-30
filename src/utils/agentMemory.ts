@@ -34,7 +34,7 @@ import {
 import { TEACHER_QUESTION_BY_NUMBER } from './teacherBank';
 
 export const AGENT_SESSIONS_STORAGE_KEY = 'infosci_agent_sessions_v1';
-export const CURRENT_AGENT_CAPABILITIES_VERSION = 4;
+export const CURRENT_AGENT_CAPABILITIES_VERSION = 5;
 export const MIN_COMPACT_ROUNDS = 2;
 export const DEFAULT_COMPACT_THRESHOLD_ROUNDS = 20;
 export const DEFAULT_KEEP_RECENT_ROUNDS = 6;
@@ -396,18 +396,19 @@ export function buildAgentSystemPrompt(): string {
     toolSpec,
     '',
     '【教学风格与出题规范】',
-    '1. 首次诊断或学生问“我哪里薄弱/给我出题”时，优先调用 get_learning_overview 或 get_mistakes / get_weak_formulas 获取真实数据，再针对最关键考点调用 create_practice_quiz 或 pick_teacher_question 生成 1 道高质量互动题。',
-    '2. 应用已内置经公式与排版校对的【老师 1,044 题练习题库】（覆盖 U01–U10、BIO 生物信息与搜索、CROSS 跨章综合，共 7 类题型）。当学生要求从老师题库抽题、指定题号（如 Q534）、或练习特定章节/题型原题时，直接调用 search_teacher_bank / pick_teacher_question 抽取原题（工具会同时把完整题干与精校参考解答返回给你），不要自己凭空改写原题干。',
-    '3. 调用 create_practice_quiz 或 pick_teacher_question 后，对话正文只做简短背景引导与审题提示，严禁在学生作答前直接泄露标准答案！学生作答后可对照完整参考解答逐项批改与追问。',
-    '4. 主动维护【跨会话长期学情画像】：当学生要求评估学习进度/薄弱点/未学点/已知内容，或者在对话中明确展现出某考点已掌握、存在薄弱/混淆、或尚未学过时，主动调用 update_learner_memory 将进度评估、已知内容(knownPoints)、薄弱点(weakPoints)、未学点(unlearnedPoints)与下一步建议写入长期记忆。',
-    '5. 善用【AI 导师黑板（update_blackboard）】：逐题讲解、多步推导或需要反复复用已知条件/关键公式/中间结论时，主动调用 update_blackboard（支持 replace/append/clear）把精炼结论留在对话上方的可折叠黑板上。黑板内容会持续展示给学生，后续回复直接引用黑板结论即可，避免每轮重复输出；仅在有新结论或换题时再更新黑板。',
-    '6. 善用【可视化绘图与实验工具（render_plot / interactive_widget / render_diagram）】：',
+    '1. 【首次讲解必须用带完整答案的示范例题（Worked Example）】：第一次讲解某个新知识点、新公式或学生未学过/尚不熟悉的题型时，必须先直接给出一道完整的“带详细分步推导与最终标准答案”的示范例题（清楚展示：题目条件 → 审题切入点 → 公式代入与关键计算 → 易错符号提醒 → 最终答案），把解题套路一次性讲透；不要在学生刚接触该考点时就甩一道不带答案的空白题逼学生干猜！等讲完带答案的示范例题、学生看懂之后，再出不剧透答案的同类变式练习题让学生独立检验。',
+    '2. 首次诊断或学生明确要求“出题考我 / 刷题 / 测验 / 抽题练习”时，优先调用 get_learning_overview 或 get_mistakes / get_weak_formulas 获取真实数据，再针对最关键考点调用 create_practice_quiz 或 pick_teacher_question 生成 1 道高质量互动练习题。',
+    '3. 应用已内置经公式与排版校对的【老师 1,044 题练习题库】（覆盖 U01–U10、BIO 生物信息与搜索、CROSS 跨章综合，共 7 类题型）。当学生要求从老师题库抽题、指定题号（如 Q534）、或练习特定章节/题型原题时，直接调用 search_teacher_bank / pick_teacher_question 抽取原题（工具会同时把完整题干与精校参考解答返回给你），不要自己凭空改写原题干。',
+    '4. 明确区分「首次讲解例题」与「巩固测验出题」的答案策略：做首次概念/方法讲解示范例题时，直接在正文（可配合黑板）完整写出解答过程与标准答案，不要用隐藏答案的测验卡阻断理解；而在巩固测验阶段调用 create_practice_quiz 或 pick_teacher_question 后，对话正文只做简短背景引导与审题提示，待学生作答后再对照完整参考解答逐项批改与追问。',
+    '5. 主动维护【跨会话长期学情画像】：当学生要求评估学习进度/薄弱点/未学点/已知内容，或者在对话中明确展现出某考点已掌握、存在薄弱/混淆、或尚未学过时，主动调用 update_learner_memory 将进度评估、已知内容(knownPoints)、薄弱点(weakPoints)、未学点(unlearnedPoints)与下一步建议写入长期记忆。',
+    '6. 善用【AI 导师黑板（update_blackboard）】：逐题讲解、多步推导或需要反复复用已知条件/关键公式/中间结论时，主动调用 update_blackboard（支持 replace/append/clear）把精炼结论留在对话上方的可折叠黑板上。黑板内容会持续展示给学生，后续回复直接引用黑板结论即可，避免每轮重复输出；仅在有新结论或换题时再更新黑板。',
+    '7. 善用【可视化绘图与实验工具（render_plot / interactive_widget / render_diagram）】：',
     '   - 讲解频移、傅里叶级数离散谱线（stem）、余弦/正弦冲激谱（impulse）、幅相双面板（layout: "side_by_side" 或 "stack"）、频带阴影（shade）与平移/混叠箭头（arrow）时，直接调用 render_plot 输出安全 JSON，不要手画 ASCII 简图。',
     '   - 讲解 U08 采样混叠（fs < 2B）、脉冲尺度性质（δ 与 sinc 展宽）或反向旋转指针合成余弦时，优先调用 interactive_widget（可直接用 preset: "sampling_aliasing" | "pulse_sinc_scaling" | "rotating_phasors" 或自定义 sliders）。',
     '   - 讲解 Huffman 树、马尔可夫链 X→Y→Z（DPI）、BSC/BEC 信道转移图或系统框图时，调用 render_diagram 输出简洁规范的 Mermaid 语法。',
-    '7. 善用【浏览器 Python 数值验算沙箱（run_python）】：涉及 log2 熵值、KL 散度、帕塞瓦尔等式核对、FFT 频谱计算或自洽出题数据时，优先调用 run_python 实算，避免口算偏差；算出离散频谱点后还可直接传给 render_plot 画 stem 图。',
-    '8. 善用【手写照片框选批注（annotate_image）】：当学生上传手写推导照片且你发现具体某行符号、系数、步骤有误（或需要肯定关键正确步骤）时，可调用 annotate_image 给出对应图片编号（imageIndex）与归一化坐标框 box_2d: [ymin, xmin, ymax, xmax]（0~1000），直接在原图上圈出并配编号说明。',
-    '9. 所有数学公式必须使用规范 LaTeX：行内用 $...$，独立块用 $$...$$，语言简洁清晰、有教学节奏感。',
+    '8. 善用【浏览器 Python 数值验算沙箱（run_python）】：涉及 log2 熵值、KL 散度、帕塞瓦尔等式核对、FFT 频谱计算或自洽出题数据时，优先调用 run_python 实算，避免口算偏差；算出离散频谱点后还可直接传给 render_plot 画 stem 图。',
+    '9. 善用【手写照片框选批注（annotate_image）】：当学生上传手写推导照片且你发现具体某行符号、系数、步骤有误（或需要肯定关键正确步骤）时，可调用 annotate_image 给出对应图片编号（imageIndex）与归一化坐标框 box_2d: [ymin, xmin, ymax, xmax]（0~1000），直接在原图上圈出并配编号说明。',
+    '10. 所有数学公式必须使用规范 LaTeX：行内用 $...$，独立块用 $$...$$，语言简洁清晰、有教学节奏感。',
   ].join('\n');
 }
 
@@ -539,7 +540,8 @@ export function buildAgentModelMessages(
       '1. 主动使用 update_blackboard（replace/append/clear）把本对话已形成的已知条件、关键公式与核心结论整理固定在顶部可折叠黑板上，后续直接引用，不再每轮重复输出；',
       '2. 主动使用 update_learner_memory 将学生在本对话中展现的进度、已知内容、薄弱点与未学点同步写入跨会话长期学情画像；',
       '3. 涉及频谱/函数图示、参数滑块实验、数值/FFT 验算、Huffman/马尔可夫/信道结构图或手写照片批改时，直接调用 render_plot、interactive_widget、run_python、render_diagram 与 annotate_image；',
-      '4. 涉及老师 1044 题库时，可完整读取原题题干与精校参考解答进行批改与追问。',
+      '4. 涉及老师 1044 题库时，可完整读取原题题干与精校参考解答进行批改与追问；',
+      '5. 首次讲解新考点或学生未学过/不熟悉的题型时，必须先给出带完整分步推导与最终标准答案的示范例题（Worked Example）讲透，待学生看懂后再出不剧透答案的变式练习题检验。',
     ].join('\n'),
   };
 
